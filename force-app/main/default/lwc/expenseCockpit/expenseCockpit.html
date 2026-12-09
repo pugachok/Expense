@@ -1,0 +1,264 @@
+<template>
+    <div class={rootClass}>
+        <!-- Loading: skeleton shimmer in the shape of the page -->
+        <template lwc:if={showSkeleton}>
+            <div class="skeleton" aria-busy="true" aria-label="Loading your period">
+                <div class="sk-header">
+                    <div class="sk sk-circle"></div>
+                    <div class="sk-title">
+                        <div class="sk sk-line sk-w30"></div>
+                        <div class="sk sk-line sk-lg sk-w50"></div>
+                    </div>
+                    <div class="sk sk-circle"></div>
+                </div>
+                <div class="cp-grid">
+                    <div class="sk sk-hero cp-hero"></div>
+                    <div class="sk sk-card cp-chart-card"></div>
+                    <div class="sk sk-card cp-categories"></div>
+                    <div class="sk sk-card sk-short cp-feed"></div>
+                </div>
+            </div>
+        </template>
+
+        <!-- Error -->
+        <template lwc:elseif={showError}>
+            <div class="xp-card state-card" role="alert">
+                <span class="xp-icon-bubble state-bubble state-bubble-error">⚠️</span>
+                <h2 class="state-title">Couldn't load your period</h2>
+                <p class="xp-muted state-text">{errorText}</p>
+                <button class="primary-btn" onclick={handleRetry}>Try again</button>
+            </div>
+        </template>
+
+        <!-- No periods at all -->
+        <template lwc:elseif={noPeriods}>
+            <div class="xp-card state-card">
+                <span class="xp-icon-bubble state-bubble">🗓️</span>
+                <h2 class="state-title">No periods yet</h2>
+                <p class="xp-muted state-text">
+                    A period runs from one payday to the next. Create your first one with “New period” in the Quick Expense
+                    utility, and this page will come alive.
+                </p>
+                <button class="primary-btn" onclick={handleOpenPeriods}>Open periods</button>
+            </div>
+        </template>
+
+        <template lwc:elseif={showCockpit}>
+            <!-- Header -->
+            <header class="cp-header">
+                <button class="nav-btn" onclick={handlePrevious} disabled={noPrevious} title={previousTitle} aria-label={previousTitle}>
+                    <span aria-hidden="true">‹</span>
+                </button>
+                <div class="cp-title">
+                    <div class="cp-eyebrow">
+                        <span class={stateChipClass}>{stateLabel}</span>
+                        <span class="cp-range" title={dateRangeTitle}>{dateRange}</span>
+                    </div>
+                    <h1 class="cp-name">{period.name}</h1>
+                </div>
+                <button class="nav-btn" onclick={handleNext} disabled={noNext} title={nextTitle} aria-label={nextTitle}>
+                    <span aria-hidden="true">›</span>
+                </button>
+                <div class="cp-actions">
+                    <template lwc:if={showJumpToCurrent}>
+                        <button class="xp-chip" onclick={handleJumpToCurrent}>↩ Current period</button>
+                    </template>
+                    <button class="xp-chip" onclick={handleOpenPeriod}>Open record</button>
+                </div>
+            </header>
+
+            <template lwc:if={inlineError}>
+                <div class="inline-error" role="alert">Couldn't refresh: {inlineError}</div>
+            </template>
+
+            <div class="cp-grid">
+                <!-- Hero -->
+                <section class="xp-card xp-hero cp-hero" aria-label="Period overview">
+                    <div class="hero-ring">
+                        <div class="ring-box">
+                            <c-expense-cockpit-ring percent={ringPercent} pace-percent={pacePercent} tone={ringTone} label={ringLabel}>
+                                <span class="ring-caption">{remainingCaption}</span>
+                                <span class="ring-amount">
+                                    <c-expense-cockpit-amount value={remainingAbs} currency-code={iso}></c-expense-cockpit-amount>
+                                </span>
+                                <span class="ring-sub">{ringSubText}</span>
+                            </c-expense-cockpit-ring>
+                        </div>
+                        <template lwc:if={showAllowance}>
+                            <div class={allowanceClass}>
+                                <span class="allowance-main">{allowanceText}</span>
+                                <span class="allowance-sub">{allowanceSub}</span>
+                            </div>
+                        </template>
+                        <template lwc:else>
+                            <div class={closedClass}>
+                                <span class="allowance-main">{closedText}</span>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="hero-body">
+                        <div class="stats">
+                            <div class="stat">
+                                <span class="stat-label">Spent</span>
+                                <span class="stat-value">
+                                    <c-expense-cockpit-amount value={spent} currency-code={iso}></c-expense-cockpit-amount>
+                                </span>
+                            </div>
+                            <div class="stat">
+                                <span class="stat-label">Income</span>
+                                <span class="stat-value">
+                                    <c-expense-cockpit-amount value={income} currency-code={iso}></c-expense-cockpit-amount>
+                                </span>
+                            </div>
+                            <div class="stat">
+                                <span class="stat-label">Balance</span>
+                                <span class={balanceClass}>
+                                    <c-expense-cockpit-amount value={balance} currency-code={iso}></c-expense-cockpit-amount>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="pace">
+                            <div class="pace-head">
+                                <span class="pace-day">{dayLabel}</span>
+                                <span class="pace-pct">{spentPercentText}</span>
+                            </div>
+                            <div class="pace-track">
+                                <div class={paceFillClass} style={paceFillStyle}></div>
+                                <template lwc:if={showPaceMarker}>
+                                    <div class="pace-marker" style={paceMarkerStyle} title={paceMarkerTitle}>
+                                        <span class="pace-marker-label">even pace</span>
+                                    </div>
+                                </template>
+                            </div>
+                            <template lwc:if={paceText}>
+                                <div class={paceTextClass}>{paceText}</div>
+                            </template>
+                        </div>
+
+                        <template lwc:if={comparison}>
+                            <div class="compare">
+                                <span class={comparisonClass} title={comparisonTitle}>
+                                    <span aria-hidden="true">{comparisonIcon}</span>
+                                    {comparison.text}
+                                </span>
+                            </div>
+                        </template>
+                    </div>
+                </section>
+
+                <!-- Pace chart -->
+                <section class="xp-card cp-chart-card" aria-label="Spending pace">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Spending pace</div>
+                            <div class="card-sub">{chartTitleSub}</div>
+                        </div>
+                    </div>
+                    <c-expense-cockpit-chart
+                        days={chartDays}
+                        income={income}
+                        today-day={period.dayOfPeriod}
+                        state={period.state}
+                        currency-code={iso}
+                        period-key={period.id}
+                        end-estimated={period.endEstimated}
+                    ></c-expense-cockpit-chart>
+                </section>
+
+                <!-- Categories -->
+                <section class="xp-card cp-categories" aria-label="Spending by category">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Categories</div>
+                            <template lwc:if={categoryHint}>
+                                <div class="card-sub">Change {categoryHint}</div>
+                            </template>
+                        </div>
+                    </div>
+                    <template lwc:if={hasCategories}>
+                        <ul class="cat-list">
+                            <template for:each={categories} for:item="c">
+                                <li key={c.key} class="cat-row">
+                                    <span class="xp-icon-bubble" style={c.bubbleStyle} aria-hidden="true">{c.icon}</span>
+                                    <div class="cat-main">
+                                        <div class="cat-top">
+                                            <span class="cat-label">{c.label}</span>
+                                            <span class="cat-amount">{c.amountText}<span class="iso">{iso}</span></span>
+                                        </div>
+                                        <div class="bar-track">
+                                            <div class="bar-fill" style={c.barStyle}></div>
+                                        </div>
+                                        <div class="cat-bottom">
+                                            <span class="xp-muted">{c.shareText} · {c.countText}</span>
+                                            <template lwc:if={c.hasDelta}>
+                                                <span class={c.deltaClass} title={c.deltaTitle}>{c.deltaText}</span>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </li>
+                            </template>
+                        </ul>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block">
+                            <span class="empty-emoji" aria-hidden="true">🌱</span>
+                            <span>Nothing spent yet — every category is at zero.</span>
+                        </div>
+                    </template>
+                </section>
+
+                <!-- Recent expenses -->
+                <section class="xp-card cp-feed" aria-label="Recent expenses">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Recent expenses</div>
+                            <div class="card-sub">{feedCaption}</div>
+                        </div>
+                        <template lwc:if={showAllLink}>
+                            <button class="link-btn" onclick={handleOpenPeriod}>{showAllText} →</button>
+                        </template>
+                    </div>
+                    <template lwc:if={hasRecent}>
+                        <div class="feed">
+                            <template for:each={feedGroups} for:item="g">
+                                <div key={g.key} class="feed-group">
+                                    <div class="feed-day">
+                                        <span class="feed-day-label">{g.label}</span>
+                                        <span class="feed-day-total">{g.totalText}</span>
+                                    </div>
+                                    <ul class="feed-list">
+                                        <template for:each={g.rows} for:item="r">
+                                            <li key={r.id}>
+                                                <button class="feed-row" data-id={r.id} onclick={handleOpenExpense} aria-label={r.ariaLabel}>
+                                                    <span class="xp-icon-bubble" style={r.bubbleStyle} aria-hidden="true">{r.icon}</span>
+                                                    <span class="feed-text">
+                                                        <span class="feed-title">{r.title}</span>
+                                                        <span class="feed-sub">{r.subtitle}</span>
+                                                    </span>
+                                                    <span class="feed-amount">
+                                                        <span class="feed-amount-main">{r.amountText}<span class="iso">{r.amountIso}</span></span>
+                                                        <template lwc:if={r.converted}>
+                                                            <span class="feed-converted">{r.converted}</span>
+                                                        </template>
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block">
+                            <span class="empty-emoji" aria-hidden="true">🧾</span>
+                            <span>No expenses in this period yet. Add one with Quick Expense — it shows up here instantly.</span>
+                        </div>
+                    </template>
+                </section>
+            </div>
+        </template>
+    </div>
+</template>

@@ -98,6 +98,18 @@ npm run prettier:verify
 
 Master-detail fields are mandatory on standard Lightning record forms, so auto-linking only kicks in for API, Apex or custom-UI inserts. `Expense_Record_Page` (Dynamic Forms) is the Expense record page.
 
+**UI layer.**
+- `lwc/expenseCockpit` is the "Home" tab (`Expenses_Home` app page, the first tab of the Expenses app).
+  - It shows the period hero with a ring, the pace chart, categories, recent expenses and ‹ › navigation between periods.
+  - Data comes from `ExpenseCockpitController.getCockpit(periodId)`, with null meaning the current period.
+  - Child components: `expenseCockpitRing`, `expenseCockpitChart`, `expenseCockpitAmount` and `expenseCockpitFormat` (formatting helpers).
+- `lwc/quickExpense` is the banking-app style form: amount hero, category tiles and "Frequent" chips from `QuickExpenseController.getQuickPicks()`.
+- Shared look: the CSS-only module `lwc/expenseTheme`. Import it with `@import 'c/expenseTheme';` and use its `--xp-*` tokens and `.xp-*` classes.
+- Category colour and emoji: `Expense_Category_Style__mdt` → `CategoryStyleService.getStyles()`. Picklist labels stay plain, and a category without a style record gets a grey fallback.
+- After saving, the form publishes on the `ExpenseEvents__c` message channel (`expenseCreated` / `periodCreated`), and the cockpit refreshes on it.
+- Money is formatted with `Intl.NumberFormat` in the user's locale (pl_PL), with no decimals for HUF.
+- `Expense__c.Another_name__c` is Text(20).
+
 **Quick Expense extras.** `QuickExpenseController.getFormData` also returns:
 - `comparison`: spent so far versus the previous period on the same day, using aggregate SUMs in the corporate currency;
 - `newPeriodDefaults`: the suggested name is the month of start date + 15 days, and income and currency are copied from the latest period.

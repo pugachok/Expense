@@ -14,6 +14,7 @@
     <isOmniPinnedViewEnabled>false</isOmniPinnedViewEnabled>
     <label>Expenses</label>
     <navType>Console</navType>
+    <tabs>Expenses_Home</tabs>
     <tabs>standard-home</tabs>
     <tabs>Quick_Expense</tabs>
     <tabs>standard-MobileHome</tabs>
@@ -29,6 +30,9 @@
         </mappings>
         <mappings>
             <tab>Expense__c</tab>
+        </mappings>
+        <mappings>
+            <tab>Expenses_Home</tab>
         </mappings>
         <mappings>
             <tab>Income__c</tab>

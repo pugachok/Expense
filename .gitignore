@@ -67,6 +67,7 @@ backups/
 force-app/main/default/*
 !force-app/main/default/classes/
 !force-app/main/default/lwc/
+!force-app/main/default/messageChannels/
 !force-app/main/default/triggers/
 !force-app/main/default/customMetadata/
 !force-app/main/default/tabs/
@@ -77,6 +78,7 @@ force-app/main/default/objects/*
 !force-app/main/default/objects/Expense__c/
 !force-app/main/default/objects/Income__c/
 !force-app/main/default/objects/Org_Specific_Setting__mdt/
+!force-app/main/default/objects/Expense_Category_Style__mdt/
 !force-app/main/default/objects/Exchange_Rates__c/
 !force-app/main/default/layouts/
 force-app/main/default/layouts/*
@@ -88,6 +90,7 @@ force-app/main/default/flexipages/*
 !force-app/main/default/flexipages/Expense_Record_Page.flexipage-meta.xml
 !force-app/main/default/flexipages/Expenses_UtilityBar.flexipage-meta.xml
 !force-app/main/default/flexipages/Quick_Expense.flexipage-meta.xml
+!force-app/main/default/flexipages/Expenses_Home.flexipage-meta.xml
 !force-app/main/default/applications/
 force-app/main/default/applications/*
 !force-app/main/default/applications/Expenses.app-meta.xml

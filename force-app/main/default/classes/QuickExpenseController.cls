@@ -7,6 +7,8 @@
  * The header also compares spending with the previous period at the same day, and offers a "New period" mini-form.
  * Comparison amounts are SOQL aggregate SUM(Amount__c) results, which a multi-currency org returns in the corporate
  * currency, so periods and expenses in different currencies stay comparable.
+ *
+ * getQuickPicks offers the user's most frequent (category, description) pairs of the last 90 days as one-tap chips.
  */
 public with sharing class QuickExpenseController {
 	public class Option {
@@ -62,6 +64,23 @@ public with sharing class QuickExpenseController {
 		@AuraEnabled public String currencyIsoCode;
 	}
 
+	/**
+	 * A frequent (category, description) pair from the user's recent expenses, offered as a one-tap chip.
+	 * lastAmount, lastCurrencyIsoCode and lastDate come from the most recent expense of the pair; description is spelled
+	 * as in that expense.
+	 */
+	public class QuickPick {
+		@AuraEnabled public String category;
+		@AuraEnabled public String categoryLabel;
+		@AuraEnabled public String description;
+		@AuraEnabled public Integer count;
+		@AuraEnabled public Decimal lastAmount;
+		@AuraEnabled public String lastCurrencyIsoCode;
+		@AuraEnabled public Date lastDate;
+		@AuraEnabled public String icon;
+		@AuraEnabled public String color;
+	}
+
 	public class SaveResult {
 		@AuraEnabled public Id expenseId;
 		@AuraEnabled public String expenseName;
@@ -76,6 +95,13 @@ public with sharing class QuickExpenseController {
 	// Days added to the start date to pick the month that names a period: a period starting on salary day at the end of
 	// a month is named after the next month.
 	private static final Integer NAME_OFFSET_DAYS = 15;
+
+	@TestVisible
+	private static final Integer QUICK_PICK_LIMIT = 8;
+	@TestVisible
+	private static final Integer QUICK_PICK_DAYS = 90;
+	// Upper bound on the expenses scanned for quick picks (a personal tracker has far fewer in 90 days).
+	private static final Integer QUICK_PICK_SCAN_LIMIT = 5000;
 
 	@TestVisible
 	private static Date todayOverride;
@@ -335,6 +361,77 @@ public with sharing class QuickExpenseController {
 		result.expenseName = saved.Name;
 		result.period = loadPeriod(saved.Accounting_for_Expenses__c);
 		return result;
+	}
+
+	/**
+	 * The most frequent (category, description) pairs of the last 90 days (today included, future dates excluded),
+	 * most frequent first, ties broken by the most recent use. Descriptions are matched case- and space-insensitively,
+	 * blank descriptions and inactive categories are skipped. At most QUICK_PICK_LIMIT picks.
+	 */
+	@AuraEnabled(cacheable=true)
+	public static List<QuickPick> getQuickPicks() {
+		Date today = today();
+		Date since = today.addDays(-QUICK_PICK_DAYS);
+		Map<String, CategoryStyleService.CategoryStyle> styleByCategory = CategoryStyleService.getStyleMap();
+
+		Map<String, QuickPick> pickByKey = new Map<String, QuickPick>();
+		for (Expense__c expense : [
+			SELECT Category__c, Another_name__c, Amount__c, CurrencyIsoCode, Date_of_Payment__c
+			FROM Expense__c
+			WHERE Date_of_Payment__c >= :since
+			AND Date_of_Payment__c <= :today
+			AND Another_name__c != NULL
+			AND Category__c != NULL
+			ORDER BY Date_of_Payment__c DESC, CreatedDate DESC, Id DESC
+			LIMIT :QUICK_PICK_SCAN_LIMIT
+		]) {
+			String description = expense.Another_name__c == null ? null : expense.Another_name__c.normalizeSpace();
+			CategoryStyleService.CategoryStyle style = styleByCategory.get(expense.Category__c);
+			if (String.isBlank(description) || style == null) {
+				continue;
+			}
+			String key = expense.Category__c + '\n' + description.toLowerCase();
+			QuickPick pick = pickByKey.get(key);
+			if (pick == null) {
+				// Rows come newest first, so the first row of a pair holds its last amount and spelling.
+				pick = new QuickPick();
+				pick.category = expense.Category__c;
+				pick.categoryLabel = style.label;
+				pick.description = description;
+				pick.count = 0;
+				pick.lastAmount = expense.Amount__c;
+				pick.lastCurrencyIsoCode = (String) expense.get('CurrencyIsoCode');
+				pick.lastDate = expense.Date_of_Payment__c;
+				pick.icon = style.icon;
+				pick.color = style.color;
+				pickByKey.put(key, pick);
+			}
+			pick.count++;
+		}
+
+		List<QuickPick> picks = pickByKey.values();
+		picks.sort(new QuickPickOrder());
+		List<QuickPick> result = new List<QuickPick>();
+		for (QuickPick pick : picks) {
+			if (result.size() == QUICK_PICK_LIMIT) {
+				break;
+			}
+			result.add(pick);
+		}
+		return result;
+	}
+
+	// Most frequent first, then most recently used, then alphabetical for a stable order.
+	private class QuickPickOrder implements Comparator<QuickPick> {
+		public Integer compare(QuickPick a, QuickPick b) {
+			if (a.count != b.count) {
+				return a.count > b.count ? -1 : 1;
+			}
+			if (a.lastDate != b.lastDate) {
+				return a.lastDate > b.lastDate ? -1 : 1;
+			}
+			return a.description.toLowerCase().compareTo(b.description.toLowerCase());
+		}
 	}
 
 	private static PeriodSummary loadPeriod(Id periodId) {

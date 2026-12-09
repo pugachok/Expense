@@ -1,0 +1,135 @@
+/*
+ * Shared design tokens and building blocks for the Expenses LWCs.
+ * Use in a component's CSS with:  @import 'c/expenseTheme';
+ */
+:host {
+    --xp-bg: #f5f7fb;
+    --xp-surface: #ffffff;
+    --xp-surface-muted: #f1f4f9;
+    --xp-border: #e5e9f2;
+    --xp-text: #0f172a;
+    --xp-text-muted: #64748b;
+    --xp-accent: #22a06b;
+    --xp-accent-soft: #e3f5ec;
+    --xp-accent-strong: #157a50;
+    --xp-positive: #16a34a;
+    --xp-negative: #dc2626;
+    --xp-warning: #d97706;
+    --xp-radius-lg: 20px;
+    --xp-radius: 14px;
+    --xp-radius-sm: 10px;
+    --xp-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+    --xp-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 32px rgba(15, 23, 42, 0.1);
+    --xp-gradient-hero: linear-gradient(135deg, #0f3d2e 0%, #157a50 55%, #22a06b 100%);
+    --xp-font-numeric: 'Salesforce Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --xp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    color: var(--xp-text);
+}
+
+.xp-card {
+    background: var(--xp-surface);
+    border: 1px solid var(--xp-border);
+    border-radius: var(--xp-radius-lg);
+    box-shadow: var(--xp-shadow);
+    padding: 1.25rem;
+}
+
+.xp-card-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--xp-text-muted);
+    margin-bottom: 0.75rem;
+}
+
+.xp-hero {
+    background: var(--xp-gradient-hero);
+    color: #ffffff;
+    border: none;
+}
+
+.xp-amount {
+    font-family: var(--xp-font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.xp-amount-xl {
+    font-size: 2.5rem;
+    line-height: 1.1;
+}
+
+.xp-amount-lg {
+    font-size: 1.75rem;
+    line-height: 1.15;
+}
+
+.xp-muted {
+    color: var(--xp-text-muted);
+}
+
+.xp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: 999px;
+    background: var(--xp-surface-muted);
+    border: 1px solid var(--xp-border);
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background 0.15s var(--xp-ease), border-color 0.15s var(--xp-ease), transform 0.15s var(--xp-ease);
+}
+
+.xp-chip:hover {
+    border-color: var(--xp-accent);
+}
+
+.xp-chip:active {
+    transform: scale(0.97);
+}
+
+.xp-chip-selected {
+    background: var(--xp-accent-soft);
+    border-color: var(--xp-accent);
+    color: var(--xp-accent-strong);
+    font-weight: 600;
+}
+
+.xp-badge-positive {
+    color: var(--xp-positive);
+    background: #e8f7ee;
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+    font-weight: 600;
+    font-size: 0.8125rem;
+}
+
+.xp-badge-negative {
+    color: var(--xp-negative);
+    background: #fdecec;
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+    font-weight: 600;
+    font-size: 0.8125rem;
+}
+
+.xp-icon-bubble {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 12px;
+    font-size: 1.15rem;
+    flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .xp-chip {
+        transition: none;
+    }
+}

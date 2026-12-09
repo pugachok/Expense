@@ -1,0 +1,8 @@
+<template>
+    <span class="amount" aria-label={ariaText}>
+        <span class="num" aria-hidden="true">{formatted}</span>
+        <template lwc:if={showCurrency}>
+            <span class="iso" aria-hidden="true">{currencyCode}</span>
+        </template>
+    </span>
+</template>

@@ -1,195 +1,342 @@
 <template>
-    <div class="slds-p-around_small" onkeyup={handleKeyUp}>
-        <template lwc:if={loaded}>
-            <div class="slds-box slds-box_x-small slds-theme_shade slds-m-bottom_small">
-                <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+    <div class="shell">
+        <div class="qe" onkeyup={handleKeyUp} onclick={handleRootClick}>
+            <!-- Period summary -->
+            <template lwc:if={loaded}>
+                <section class="xp-card xp-hero period-card" aria-label="Current period">
+                    <div class="period-top">
+                        <div class="period-title">
+                            <template lwc:if={currentPeriod}>
+                                <span class="period-name">{currentPeriod.periodName}</span>
+                                <template lwc:if={dayLabel}>
+                                    <span class="day-pill">{dayLabel}</span>
+                                </template>
+                            </template>
+                            <template lwc:else>
+                                <span class="period-name">No current period</span>
+                            </template>
+                        </div>
+                        <template lwc:if={showNewPeriodLink}>
+                            <button type="button" class="link-button" onclick={handleNewPeriodOpen}>＋ New period</button>
+                        </template>
+                    </div>
+
                     <template lwc:if={currentPeriod}>
-                        <span class="slds-text-title_bold">{currentPeriod.periodName}</span>
+                        <div class="stats">
+                            <div class="stat">
+                                <span class="stat-label">Spent</span>
+                                <span class="xp-amount stat-value">{spentText}</span>
+                            </div>
+                            <div class="stat stat_right">
+                                <span class="stat-label">Balance</span>
+                                <span class={balanceClass}>{balanceText}</span>
+                            </div>
+                        </div>
+
+                        <template lwc:if={hasProgress}>
+                            <div
+                                class="progress"
+                                role="progressbar"
+                                aria-label={progressLabel}
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                            >
+                                <div class={progressClass} style={progressStyle}></div>
+                            </div>
+                        </template>
+
+                        <template lwc:if={hasComparison}>
+                            <div class="comparison">
+                                <span class={comparisonClass}>
+                                    <span aria-hidden="true">{comparisonIcon}</span>
+                                    {comparison.comparisonText}
+                                </span>
+                            </div>
+                        </template>
+                        <template lwc:if={hasSameDayComparison}>
+                            <div class="period-row">
+                                <span>So far / same day last period</span>
+                                <span class="xp-amount period-row-value">{sameDayText}</span>
+                            </div>
+                        </template>
+                        <template lwc:if={hasPreviousTotal}>
+                            <div class="period-row">
+                                <span>Last period total</span>
+                                <span class="xp-amount period-row-value">{previousTotalText}</span>
+                            </div>
+                        </template>
                     </template>
                     <template lwc:else>
-                        <span class="slds-text-color_weak">No current period</span>
+                        <p class="period-empty">Create a period to start tracking this month.</p>
                     </template>
-                    <template lwc:if={showNewPeriodLink}>
-                        <lightning-button
-                            variant="base"
-                            label="New period"
-                            icon-name="utility:add"
-                            onclick={handleNewPeriodOpen}
-                        ></lightning-button>
+                </section>
+            </template>
+            <template lwc:else>
+                <div class="skeleton" aria-hidden="true"></div>
+            </template>
+
+            <!-- New period mini-form -->
+            <template lwc:if={showNewPeriod}>
+                <section class="xp-card sheet" aria-label="New period" onkeyup={handleNewPeriodKeyUp}>
+                    <div class="sheet-head">
+                        <span class="xp-card-title sheet-title">New period</span>
+                        <button type="button" class="icon-button" aria-label="Cancel" onclick={handleNewPeriodCancel}>
+                            ✕
+                        </button>
+                    </div>
+                    <template lwc:if={newPeriodError}>
+                        <div class="inline-error" role="alert">{newPeriodError}</div>
+                    </template>
+                    <label class="field-label" for="period-name">Name</label>
+                    <input
+                        id="period-name"
+                        class="qe-input period-name"
+                        type="text"
+                        maxlength="80"
+                        autocomplete="off"
+                        value={newPeriodName}
+                        oninput={handleNewPeriodNameChange}
+                    />
+                    <label class="field-label" for="period-start">Start date</label>
+                    <input
+                        id="period-start"
+                        class="qe-input"
+                        type="date"
+                        value={newPeriodStartDate}
+                        onchange={handleNewPeriodStartChange}
+                    />
+                    <div class="field-row">
+                        <div class="field-grow">
+                            <label class="field-label" for="period-income">Income</label>
+                            <input
+                                id="period-income"
+                                class="qe-input"
+                                type="text"
+                                inputmode="decimal"
+                                autocomplete="off"
+                                value={newPeriodIncome}
+                                oninput={handleNewPeriodIncomeChange}
+                            />
+                        </div>
+                        <div class="field-currency">
+                            <label class="field-label" for="period-currency">Currency</label>
+                            <select
+                                id="period-currency"
+                                class="qe-input qe-select"
+                                onchange={handleNewPeriodCurrencyChange}
+                            >
+                                <template for:each={newPeriodCurrencyOptions} for:item="option">
+                                    <option key={option.value} value={option.value} selected={option.selected}>
+                                        {option.label}
+                                    </option>
+                                </template>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="sheet-actions">
+                        <button
+                            type="button"
+                            class="btn btn-ghost"
+                            disabled={creatingPeriod}
+                            onclick={handleNewPeriodCancel}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-primary btn-small"
+                            disabled={creatingPeriod}
+                            onclick={handleNewPeriodCreate}
+                        >
+                            {createPeriodLabel}
+                        </button>
+                    </div>
+                </section>
+            </template>
+
+            <!-- Amount hero -->
+            <section class="amount-hero" aria-label="Amount">
+                <label class="amount-label" for="amount">Amount</label>
+                <div class={amountWrapClass}>
+                    <input
+                        id="amount"
+                        class={amountInputClass}
+                        style={amountStyle}
+                        type="text"
+                        inputmode="decimal"
+                        enterkeyhint="done"
+                        autocomplete="off"
+                        placeholder="0"
+                        value={amountDisplay}
+                        aria-invalid={amountInvalid}
+                        aria-describedby="amount-error"
+                        oninput={handleAmountInput}
+                    />
+                    <button
+                        type="button"
+                        class="currency-chip"
+                        aria-haspopup="true"
+                        aria-expanded={currencyExpanded}
+                        aria-label="Currency"
+                        onclick={handleCurrencyToggle}
+                    >
+                        {currencyIsoCode}<span class="chevron" aria-hidden="true">▾</span>
+                    </button>
+                </div>
+                <template lwc:if={showCurrencyPicker}>
+                    <div class="currency-popover" role="group" aria-label="Choose currency">
+                        <template for:each={currencyOptions} for:item="option">
+                            <button
+                                key={option.value}
+                                type="button"
+                                class={option.className}
+                                data-value={option.value}
+                                aria-pressed={option.pressed}
+                                onclick={handleCurrencySelect}
+                            >
+                                {option.label}
+                            </button>
+                        </template>
+                    </div>
+                </template>
+                <div id="amount-error" class="amount-error" aria-live="polite">{amountError}</div>
+            </section>
+
+            <!-- Quick picks -->
+            <template lwc:if={hasQuickPicks}>
+                <section class="picks-section" aria-label="Frequent expenses">
+                    <div class="section-label">Frequent</div>
+                    <div class="picks">
+                        <template for:each={quickPickChips} for:item="pick">
+                            <button
+                                key={pick.key}
+                                type="button"
+                                class={pick.className}
+                                style={pick.style}
+                                data-key={pick.key}
+                                aria-label={pick.ariaLabel}
+                                aria-pressed={pick.pressed}
+                                onclick={handleQuickPick}
+                            >
+                                <span class="pick-icon" aria-hidden="true">{pick.icon}</span>
+                                <span class="pick-text">{pick.description}</span>
+                                <span class="pick-amount xp-amount">{pick.lastAmountText}</span>
+                            </button>
+                        </template>
+                    </div>
+                </section>
+            </template>
+
+            <!-- Categories -->
+            <section class="xp-card form-card">
+                <div class="card-head">
+                    <span class="xp-card-title card-title" id="category-label">Category</span>
+                    <template lwc:if={categoryError}>
+                        <span class="field-error" role="alert">{categoryError}</span>
                     </template>
                 </div>
+                <div class="tiles" role="radiogroup" aria-labelledby="category-label">
+                    <template for:each={categoryTiles} for:item="tile">
+                        <button
+                            key={tile.value}
+                            type="button"
+                            role="radio"
+                            class={tile.className}
+                            style={tile.style}
+                            data-value={tile.value}
+                            aria-checked={tile.checked}
+                            title={tile.label}
+                            tabindex={tile.tabIndex}
+                            onclick={handleTileClick}
+                            onkeydown={handleTileKeyDown}
+                        >
+                            <span class="xp-icon-bubble tile-bubble" aria-hidden="true">{tile.icon}</span>
+                            <span class="tile-label">{tile.label}</span>
+                        </button>
+                    </template>
+                </div>
+            </section>
 
-                <template lwc:if={currentPeriod}>
-                    <template lwc:if={comparison}>
-                        <div class="slds-text-body_small slds-text-color_weak">Day {comparison.dayOfPeriod} of the period</div>
-                    </template>
-                    <div class="slds-grid slds-grid_align-spread slds-m-top_xx-small">
-                        <span>Spent</span>
-                        <lightning-formatted-number
-                            value={currentPeriod.totalExpenses}
-                            format-style="currency"
-                            currency-code={currentPeriod.currencyIsoCode}
-                            maximum-fraction-digits="0"
-                        ></lightning-formatted-number>
-                    </div>
-                    <div class="slds-grid slds-grid_align-spread">
-                        <span>Balance</span>
-                        <lightning-formatted-number
-                            value={currentPeriod.balance}
-                            format-style="currency"
-                            currency-code={currentPeriod.currencyIsoCode}
-                            maximum-fraction-digits="0"
-                        ></lightning-formatted-number>
-                    </div>
-
-                    <template lwc:if={hasComparison}>
-                        <div class={comparisonClass}>{comparison.comparisonText}</div>
-                        <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak">
-                            <span>So far / same day last period</span>
-                            <span>
-                                <lightning-formatted-number
-                                    value={comparison.spentSoFar}
-                                    format-style="currency"
-                                    currency-code={comparison.currencyIsoCode}
-                                    maximum-fraction-digits="0"
-                                ></lightning-formatted-number>
-                                /
-                                <lightning-formatted-number
-                                    value={comparison.previousSameDay}
-                                    format-style="currency"
-                                    currency-code={comparison.currencyIsoCode}
-                                    maximum-fraction-digits="0"
-                                ></lightning-formatted-number>
-                            </span>
-                        </div>
-                    </template>
-                    <template lwc:if={hasPreviousTotal}>
-                        <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak">
-                            <span>Last period total</span>
-                            <lightning-formatted-number
-                                value={comparison.previousTotal}
-                                format-style="currency"
-                                currency-code={comparison.currencyIsoCode}
-                                maximum-fraction-digits="0"
-                            ></lightning-formatted-number>
-                        </div>
-                    </template>
+            <!-- Date & description -->
+            <section class="xp-card form-card">
+                <div class="xp-card-title card-title" id="date-label">When</div>
+                <div class="date-chips" role="group" aria-labelledby="date-label">
+                    <button
+                        type="button"
+                        class={todayChipClass}
+                        aria-pressed={todayPressed}
+                        onclick={handleToday}
+                    >
+                        Today
+                    </button>
+                    <button
+                        type="button"
+                        class={yesterdayChipClass}
+                        aria-pressed={yesterdayPressed}
+                        onclick={handleYesterday}
+                    >
+                        Yesterday
+                    </button>
+                    <button
+                        type="button"
+                        class={otherChipClass}
+                        aria-pressed={otherPressed}
+                        onclick={handleOtherDate}
+                    >
+                        <span aria-hidden="true">📅</span> {otherDateLabel}
+                    </button>
+                </div>
+                <template lwc:if={showDateInput}>
+                    <label class="qe-sr-only" for="payment-date">Date of payment</label>
+                    <input
+                        id="payment-date"
+                        class="qe-input date-input"
+                        type="date"
+                        value={paymentDate}
+                        onchange={handleDateChange}
+                    />
                 </template>
 
-                <template lwc:if={showNewPeriod}>
-                    <div class="slds-m-top_small" onkeyup={handleNewPeriodKeyUp}>
-                        <template lwc:if={newPeriodError}>
-                            <div class="slds-text-color_error slds-m-bottom_x-small" role="alert">{newPeriodError}</div>
+                <label class="qe-sr-only" for="description">Description</label>
+                <div class="description-wrap">
+                    <input
+                        id="description"
+                        class="qe-input description-input"
+                        type="text"
+                        maxlength={descriptionMax}
+                        autocomplete="off"
+                        enterkeyhint="done"
+                        placeholder="What was it? (optional)"
+                        value={description}
+                        oninput={handleDescriptionChange}
+                    />
+                    <template lwc:if={descriptionCounter}>
+                        <span class="description-counter" aria-hidden="true">{descriptionCounter}</span>
+                    </template>
+                </div>
+            </section>
+
+            <!-- Actions -->
+            <div class="action-bar">
+                <template lwc:if={error}>
+                    <div class="error-banner" role="alert">
+                        <span class="error-icon" aria-hidden="true">!</span>
+                        <span>{error}</span>
+                    </div>
+                </template>
+                <div class="actions">
+                    <button type="button" class={secondaryClass} disabled={busy} onclick={handleSaveAndNew}>
+                        {secondaryLabel}
+                    </button>
+                    <button type="button" class={primaryClass} disabled={busy} onclick={handleSave}>
+                        <template lwc:if={primarySpinner}>
+                            <span class="btn-spinner" aria-hidden="true"></span>
                         </template>
-                        <lightning-input
-                            class="period-field period-name"
-                            label="Name"
-                            required
-                            max-length="80"
-                            value={newPeriodName}
-                            onchange={handleNewPeriodNameChange}
-                        ></lightning-input>
-                        <lightning-input
-                            class="period-field"
-                            type="date"
-                            label="Start date"
-                            required
-                            value={newPeriodStartDate}
-                            onchange={handleNewPeriodStartChange}
-                        ></lightning-input>
-                        <lightning-input
-                            class="period-field"
-                            type="number"
-                            label="Income"
-                            step="0.01"
-                            min="0"
-                            value={newPeriodIncome}
-                            onchange={handleNewPeriodIncomeChange}
-                        ></lightning-input>
-                        <lightning-combobox
-                            class="period-field"
-                            label="Currency"
-                            options={currencies}
-                            value={newPeriodCurrency}
-                            required
-                            onchange={handleNewPeriodCurrencyChange}
-                        ></lightning-combobox>
-                        <div class="slds-grid slds-grid_align-end slds-m-top_small">
-                            <lightning-button
-                                class="slds-m-right_x-small"
-                                label="Cancel"
-                                disabled={creatingPeriod}
-                                onclick={handleNewPeriodCancel}
-                            ></lightning-button>
-                            <lightning-button
-                                variant="brand"
-                                label="Create"
-                                disabled={creatingPeriod}
-                                onclick={handleNewPeriodCreate}
-                            ></lightning-button>
-                        </div>
-                    </div>
-                </template>
+                        <span class="btn-label">{primaryLabel}</span>
+                    </button>
+                </div>
+                <span class="qe-sr-only" aria-live="polite">{successAnnouncement}</span>
             </div>
-        </template>
-
-        <template lwc:if={error}>
-            <div class="slds-text-color_error slds-m-bottom_small" role="alert">{error}</div>
-        </template>
-
-        <lightning-input
-            class="field amount"
-            type="number"
-            label="Amount"
-            step="0.01"
-            min="0.01"
-            required
-            value={amount}
-            onchange={handleAmountChange}
-        ></lightning-input>
-        <lightning-combobox
-            class="field"
-            label="Category"
-            options={categories}
-            value={category}
-            required
-            onchange={handleCategoryChange}
-        ></lightning-combobox>
-        <lightning-input
-            class="field"
-            type="date"
-            label="Date of Payment"
-            required
-            value={paymentDate}
-            onchange={handleDateChange}
-        ></lightning-input>
-        <lightning-combobox
-            class="field"
-            label="Currency"
-            options={currencies}
-            value={currencyIsoCode}
-            required
-            onchange={handleCurrencyChange}
-        ></lightning-combobox>
-        <lightning-input
-            label="Description"
-            value={description}
-            max-length="255"
-            onchange={handleDescriptionChange}
-        ></lightning-input>
-
-        <div class="slds-grid slds-grid_align-end slds-m-top_medium">
-            <lightning-button
-                class="slds-m-right_x-small"
-                label="Save &amp; New"
-                disabled={saving}
-                onclick={handleSaveAndNew}
-            ></lightning-button>
-            <lightning-button variant="brand" label="Save" disabled={saving} onclick={handleSave}></lightning-button>
         </div>
-
-        <template lwc:if={busy}>
-            <lightning-spinner alternative-text="Saving" size="small"></lightning-spinner>
-        </template>
     </div>
 </template>

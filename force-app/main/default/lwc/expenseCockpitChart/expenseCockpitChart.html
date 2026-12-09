@@ -1,0 +1,78 @@
+<template>
+    <div class="legend" aria-hidden="true">
+        <span class="legend-item"><span class="swatch swatch-line"></span>Spent</span>
+        <span class="legend-item"><span class="swatch swatch-pace"></span>Even pace</span>
+        <span class="legend-item"><span class="swatch swatch-bar"></span>Per day</span>
+    </div>
+    <div
+        class="chart-wrap"
+        tabindex="0"
+        role="img"
+        aria-label={ariaLabel}
+        onpointermove={handlePointer}
+        onpointerdown={handlePointer}
+        onpointerleave={handleLeave}
+        onblur={handleLeave}
+        onkeydown={handleKeydown}
+    >
+        <!-- Soft fill: its own SVG so a CSS mask can fade it out without SVG gradient ids. -->
+        <svg class="chart-area" viewBox={viewBox} height={svgHeight} preserveAspectRatio="none" aria-hidden="true">
+            <template for:each={lineLayers} for:item="layer">
+                <path key={layer.key} class="area" d={layer.area}></path>
+            </template>
+        </svg>
+        <svg class="chart-main" viewBox={viewBox} height={svgHeight} aria-hidden="true">
+            <template for:each={grid} for:item="g">
+                <g key={g.key}>
+                    <line class="grid-line" x1={gridX1} x2={gridX2} y1={g.y} y2={g.y}></line>
+                    <text class="grid-label" x={gridLabelX} y={g.labelY} text-anchor="end">{g.label}</text>
+                </g>
+            </template>
+            <template for:each={bars} for:item="b">
+                <rect key={b.key} class={b.cls} x={b.x} y={b.y} width={b.width} height={b.height} rx="2"></rect>
+            </template>
+            <template lwc:if={pacePath}>
+                <path class="pace" d={pacePath}></path>
+            </template>
+            <template lwc:if={hasToday}>
+                <line class="today-line" x1={todayX} x2={todayX} y1={todayTop} y2={plotBottom}></line>
+                <text class="today-label" x={todayLabelX} y={todayLabelY} text-anchor="middle">Today</text>
+            </template>
+            <template for:each={lineLayers} for:item="layer">
+                <path key={layer.key} class="line" d={layer.line} pathLength="1"></path>
+            </template>
+            <template lwc:if={showEndDot}>
+                <circle class="end-halo" cx={endX} cy={endY} r="9"></circle>
+                <circle class="end-dot" cx={endX} cy={endY} r="4.5"></circle>
+            </template>
+            <template lwc:if={hasHover}>
+                <line class="hover-line" x1={hover.x} x2={hover.x} y1={todayTop} y2={plotBottom}></line>
+                <template lwc:if={hover.drawn}>
+                    <circle class="end-dot" cx={hover.x} cy={hover.y} r="5"></circle>
+                </template>
+            </template>
+            <template for:each={xLabels} for:item="l">
+                <text key={l.key} class="x-label" x={l.x} y={l.y} text-anchor={l.anchor}>{l.text}</text>
+            </template>
+        </svg>
+
+        <template lwc:if={emptyMessage}>
+            <div class="empty">{emptyMessage}</div>
+        </template>
+
+        <template lwc:if={hasHover}>
+            <div class="tooltip" style={hover.style}>
+                <div class="tt-title">{hover.title}</div>
+                <div class="tt-sub">{hover.dayLabel}</div>
+                <template lwc:if={hover.drawn}>
+                    <div class="tt-row"><span>Spent</span><strong>{hover.spent}</strong></div>
+                    <div class="tt-row tt-muted"><span>{hover.countText}</span></div>
+                    <div class="tt-row"><span>Total so far</span><strong>{hover.total}</strong></div>
+                </template>
+                <template lwc:if={hover.pace}>
+                    <div class="tt-row tt-muted"><span>Even pace</span><span>{hover.pace}</span></div>
+                </template>
+            </div>
+        </template>
+    </div>
+</template>

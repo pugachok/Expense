@@ -296,4 +296,88 @@ private class QuickExpenseControllerTest {
 		Assert.isNull(comparison.percentDifference, 'No base, no comparison');
 		Assert.isNull(comparison.trend, 'No base, no trend');
 	}
+
+	// ---- Quick picks ----
+
+	private static void insertExpense(String category, String description, Decimal amount, Date paymentDate) {
+		insert new Expense__c(Amount__c = amount, Category__c = category, Another_name__c = description, Date_of_Payment__c = paymentDate);
+	}
+
+	@IsTest
+	static void quickPicksOrderedByFrequency() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('Old', TODAY.addDays(-200), 1000);
+		insertExpense('Groceries', 'Spar', 1000, TODAY.addDays(-30));
+		insertExpense('Groceries', 'spar ', 2000, TODAY.addDays(-20));
+		insertExpense('Groceries', ' SPAR', 3200, TODAY.addDays(-1));
+		insertExpense('Shopping', 'dm', 500, TODAY.addDays(-10));
+		insertExpense('Shopping', 'dm', 700, TODAY.addDays(-5));
+		insertExpense('Entertainment', 'cinema', 4000, TODAY);
+		// Same description in another category is another pick.
+		insertExpense('Eating out', 'Spar', 900, TODAY.addDays(-2));
+
+		List<QuickExpenseController.QuickPick> picks = QuickExpenseController.getQuickPicks();
+
+		Assert.areEqual(4, picks.size(), 'One pick per (category, description): ' + JSON.serialize(picks));
+		QuickExpenseController.QuickPick spar = picks[0];
+		Assert.areEqual('Groceries', spar.category, 'Most frequent first');
+		Assert.areEqual(3, spar.count, 'Case and spaces are ignored when matching');
+		Assert.areEqual('SPAR', spar.description, 'Spelling of the latest expense, trimmed');
+		Assert.areEqual(3200, spar.lastAmount.intValue(), 'Amount of the latest expense');
+		Assert.areEqual(TODAY.addDays(-1), spar.lastDate, 'Date of the latest expense');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), spar.lastCurrencyIsoCode, 'Currency of the latest expense');
+		Assert.isNotNull(spar.icon, 'Category icon');
+		Assert.isNotNull(spar.color, 'Category colour');
+		Assert.isNotNull(spar.categoryLabel, 'Category label');
+
+		Assert.areEqual('Shopping', picks[1].category, 'Second most frequent');
+		Assert.areEqual(2, picks[1].count, 'dm twice');
+		Assert.areEqual(700, picks[1].lastAmount.intValue(), 'Latest dm amount');
+		Assert.areEqual('Entertainment', picks[2].category, 'Ties: most recent first');
+		Assert.areEqual('Eating out', picks[3].category, 'Ties: older last');
+	}
+
+	@IsTest
+	static void quickPicksUseLast90DaysAndSkipBlankDescriptions() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('Old', TODAY.addDays(-200), 1000);
+		insertExpense('Groceries', 'Edge', 100, TODAY.addDays(-QuickExpenseController.QUICK_PICK_DAYS));
+		insertExpense('Groceries', 'Too old', 100, TODAY.addDays(-QuickExpenseController.QUICK_PICK_DAYS - 1));
+		insertExpense('Groceries', 'Future', 100, TODAY.addDays(1));
+		insertExpense('Groceries', '   ', 100, TODAY);
+		insertExpense('Groceries', null, 100, TODAY);
+		insertExpense('Groceries', null, 100, TODAY.addDays(-1));
+
+		List<QuickExpenseController.QuickPick> picks = QuickExpenseController.getQuickPicks();
+
+		Assert.areEqual(1, picks.size(), 'Only the expense inside the window with a description: ' + JSON.serialize(picks));
+		Assert.areEqual('Edge', picks[0].description, 'The 90th day back is included');
+	}
+
+	@IsTest
+	static void quickPicksAreLimited() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('Old', TODAY.addDays(-200), 1000);
+		List<Expense__c> expenses = new List<Expense__c>();
+		for (Integer i = 0; i < QuickExpenseController.QUICK_PICK_LIMIT + 3; i++) {
+			expenses.add(new Expense__c(Amount__c = 10 + i, Category__c = 'Groceries', Another_name__c = 'Shop ' + i, Date_of_Payment__c = TODAY.addDays(-i)));
+		}
+		// One pair used twice beats newer single uses.
+		expenses.add(new Expense__c(Amount__c = 99, Category__c = 'Groceries', Another_name__c = 'Shop 10', Date_of_Payment__c = TODAY.addDays(-60)));
+		insert expenses;
+
+		List<QuickExpenseController.QuickPick> picks = QuickExpenseController.getQuickPicks();
+
+		Assert.areEqual(QuickExpenseController.QUICK_PICK_LIMIT, picks.size(), 'Limited');
+		Assert.areEqual('Shop 10', picks[0].description, 'Frequency beats recency');
+		Assert.areEqual(2, picks[0].count, 'Used twice');
+		Assert.areEqual('Shop 0', picks[1].description, 'Then the most recent');
+		Assert.areEqual('Shop 6', picks[picks.size() - 1].description, 'Oldest single uses are dropped');
+	}
+
+	@IsTest
+	static void quickPicksEmptyWithoutHistory() {
+		QuickExpenseController.todayOverride = TODAY;
+		Assert.isTrue(QuickExpenseController.getQuickPicks().isEmpty(), 'No expenses, no picks');
+	}
 }

@@ -1,0 +1,23 @@
+<template>
+    <div class="ring" role="img" aria-label={label}>
+        <svg class="ring-svg" viewBox={viewBox} aria-hidden="true">
+            <circle class="track" cx={center} cy={center} r={radius} stroke-width={strokeWidth}></circle>
+            <circle
+                class={progressClass}
+                cx={center}
+                cy={center}
+                r={radius}
+                stroke-width={strokeWidth}
+                stroke-dasharray={dashArray}
+                stroke-dashoffset={dashOffset}
+                transform={rotate}
+            ></circle>
+            <template lwc:if={hasPace}>
+                <circle class="pace-tick" cx={paceX} cy={paceY} r="5"></circle>
+            </template>
+        </svg>
+        <div class="center">
+            <slot></slot>
+        </div>
+    </div>
+</template>
