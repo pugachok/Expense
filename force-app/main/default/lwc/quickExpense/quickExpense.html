@@ -1,0 +1,86 @@
+<template>
+    <div class="slds-p-around_small" onkeyup={handleKeyUp}>
+        <template lwc:if={currentPeriod}>
+            <div class="slds-box slds-box_x-small slds-theme_shade slds-m-bottom_small">
+                <div class="slds-text-title_bold">{currentPeriod.periodName}</div>
+                <div class="slds-grid slds-grid_align-spread slds-m-top_xx-small">
+                    <span>Spent</span>
+                    <lightning-formatted-number
+                        value={currentPeriod.totalExpenses}
+                        format-style="currency"
+                        currency-code={currentPeriod.currencyIsoCode}
+                        maximum-fraction-digits="0"
+                    ></lightning-formatted-number>
+                </div>
+                <div class="slds-grid slds-grid_align-spread">
+                    <span>Balance</span>
+                    <lightning-formatted-number
+                        value={currentPeriod.balance}
+                        format-style="currency"
+                        currency-code={currentPeriod.currencyIsoCode}
+                        maximum-fraction-digits="0"
+                    ></lightning-formatted-number>
+                </div>
+            </div>
+        </template>
+
+        <template lwc:if={error}>
+            <div class="slds-text-color_error slds-m-bottom_small" role="alert">{error}</div>
+        </template>
+
+        <lightning-input
+            class="field amount"
+            type="number"
+            label="Amount"
+            step="0.01"
+            min="0.01"
+            required
+            value={amount}
+            onchange={handleAmountChange}
+        ></lightning-input>
+        <lightning-combobox
+            class="field"
+            label="Category"
+            options={categories}
+            value={category}
+            required
+            onchange={handleCategoryChange}
+        ></lightning-combobox>
+        <lightning-input
+            class="field"
+            type="date"
+            label="Date of Payment"
+            required
+            value={paymentDate}
+            onchange={handleDateChange}
+        ></lightning-input>
+        <lightning-combobox
+            class="field"
+            label="Currency"
+            options={currencies}
+            value={currencyIsoCode}
+            required
+            onchange={handleCurrencyChange}
+        ></lightning-combobox>
+        <lightning-input
+            label="Description"
+            value={description}
+            max-length="255"
+            onchange={handleDescriptionChange}
+        ></lightning-input>
+
+        <div class="slds-grid slds-grid_align-end slds-m-top_medium">
+            <lightning-button
+                class="slds-m-right_x-small"
+                label="Save &amp; New"
+                disabled={saving}
+                onclick={handleSaveAndNew}
+            ></lightning-button>
+            <lightning-button variant="brand" label="Save" disabled={saving} onclick={handleSave}></lightning-button>
+        </div>
+
+        <template lwc:if={saving}>
+            <lightning-spinner alternative-text="Saving" size="small"></lightning-spinner>
+        </template>
+    </div>
+</template>

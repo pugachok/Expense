@@ -147,6 +147,33 @@ public with sharing class AccountingPeriodService {
 	}
 
 	/**
+	 * Sets Period_End__c on every period: the day before the next period starts, empty for the latest one.
+	 * Periods are ordered like the linking rule (Date_Period__c, CreatedDate, Id), so of two periods that share a start
+	 * the earlier-created one ends the day before that start. Periods without Date_Period__c get no end.
+	 * Only periods whose end actually changes are updated.
+	 */
+	public static void recalculatePeriodEnds() {
+		List<Accounting_for_Expenses_and_Income__c> periods = [
+			SELECT Id, Date_Period__c, Period_End__c
+			FROM Accounting_for_Expenses_and_Income__c
+			ORDER BY Date_Period__c ASC NULLS LAST, CreatedDate ASC, Id ASC
+		];
+
+		List<Accounting_for_Expenses_and_Income__c> periodsToUpdate = new List<Accounting_for_Expenses_and_Income__c>();
+		for (Integer i = 0; i < periods.size(); i++) {
+			Accounting_for_Expenses_and_Income__c period = periods[i];
+			Date periodEnd = null;
+			if (period.Date_Period__c != null && i + 1 < periods.size() && periods[i + 1].Date_Period__c != null) {
+				periodEnd = periods[i + 1].Date_Period__c.addDays(-1);
+			}
+			if (period.Period_End__c != periodEnd) {
+				periodsToUpdate.add(new Accounting_for_Expenses_and_Income__c(Id = period.Id, Period_End__c = periodEnd));
+			}
+		}
+		update periodsToUpdate;
+	}
+
+	/**
 	 * Error added to a record whose date is before every period start, e.g.
 	 * 'No accounting period starts on or before 2023-01-05. Create the period first.'
 	 */

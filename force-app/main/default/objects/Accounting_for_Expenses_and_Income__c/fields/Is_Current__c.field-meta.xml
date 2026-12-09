@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Is_Current__c</fullName>
+    <description>True for the period that contains today.</description>
+    <formula>AND(
+    NOT(ISBLANK(Date_Period__c)),
+    Date_Period__c &lt;= TODAY(),
+    OR(ISBLANK(Period_End__c), Period_End__c &gt;= TODAY())
+)</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <label>Is Current</label>
+    <trackTrending>false</trackTrending>
+    <type>Checkbox</type>
+</CustomField>

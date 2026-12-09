@@ -15,6 +15,7 @@
     <label>Expenses</label>
     <navType>Console</navType>
     <tabs>standard-home</tabs>
+    <tabs>Quick_Expense</tabs>
     <tabs>standard-MobileHome</tabs>
     <tabs>Income__c</tabs>
     <tabs>Expense__c</tabs>
@@ -31,6 +32,9 @@
         </mappings>
         <mappings>
             <tab>Income__c</tab>
+        </mappings>
+        <mappings>
+            <tab>Quick_Expense</tab>
         </mappings>
         <mappings>
             <tab>standard-MobileHome</tab>

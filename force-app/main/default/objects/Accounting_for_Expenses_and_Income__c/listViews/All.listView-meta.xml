@@ -3,6 +3,7 @@
     <fullName>All</fullName>
     <columns>NAME</columns>
     <columns>Date_Period__c</columns>
+    <columns>Period_End__c</columns>
     <columns>All_Income__c</columns>
     <columns>Total_Expenses__c</columns>
     <columns>Balance__c</columns>

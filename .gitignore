@@ -66,6 +66,7 @@ backups/
 # (profiles, settings, sharing rules, ...) and stays local.
 force-app/main/default/*
 !force-app/main/default/classes/
+!force-app/main/default/lwc/
 !force-app/main/default/triggers/
 !force-app/main/default/customMetadata/
 !force-app/main/default/tabs/
@@ -86,10 +87,19 @@ force-app/main/default/layouts/*
 force-app/main/default/flexipages/*
 !force-app/main/default/flexipages/Expense_Record_Page.flexipage-meta.xml
 !force-app/main/default/flexipages/Expenses_UtilityBar.flexipage-meta.xml
+!force-app/main/default/flexipages/Quick_Expense.flexipage-meta.xml
 !force-app/main/default/applications/
 force-app/main/default/applications/*
 !force-app/main/default/applications/Expenses.app-meta.xml
 !force-app/main/default/remoteSiteSettings/
+!force-app/main/default/reports/
+force-app/main/default/reports/*
+!force-app/main/default/reports/Expenses/
+!force-app/main/default/reports/Expenses.reportFolder-meta.xml
+!force-app/main/default/dashboards/
+force-app/main/default/dashboards/*
+!force-app/main/default/dashboards/Expenses_Dashboards/
+!force-app/main/default/dashboards/Expenses_Dashboards.dashboardFolder-meta.xml
 
 # IDE-specific
 .idea/

@@ -23,7 +23,10 @@ Salesforce DX project for a personal expense/income tracker on a Developer Editi
 - UI: `tabs/`, `flexipages/Expenses_UtilityBar.flexipage-meta.xml`, and the layouts and list views of the objects above.
 - `docs/expenses-plan.md`: current refactor plan and rollout order.
 
-There are no LWC or Aura components yet, though the npm tooling (eslint, sfdx-lwc-jest) is set up for them.
+LWC: `lwc/quickExpense` is the "Quick Expense" item in the Expenses app utility bar (`flexipages/Expenses_UtilityBar`), backed by `QuickExpenseController`.
+- It inserts an expense without a period and lets the trigger link it. This avoids the mandatory master-detail field on the standard form.
+- Utility item properties (label, icon, width, ...) in the FlexiPage XML need `<type>decorator</type>`.
+- No Jest tests yet (`node_modules` not installed).
 
 ## Commands
 
@@ -72,6 +75,7 @@ npm run prettier:verify
   - Income is entered manually in `All_Income__c`.
   - `Balance__c = All_Income__c - Total_Expenses__c`.
   - No Apex computes sums.
+- `Period_End__c` is the day before the next period's start (empty for the latest period). `AccountingPeriodTrigger` → `AccountingPeriodService.recalculatePeriodEnds()` recomputes it for all periods on insert, delete, undelete or start-date change. `Is_Current__c` (formula) marks the period that contains today.
 - `All_Expenses__c` is the legacy Apex-maintained total, kept for comparison. It differs from the roll-up only in periods with foreign-currency expenses, because the roll-up uses today's rates.
 - `Income__c` exists but is unused (0 records). It has a plain lookup and no trigger.
 - Known bad data: `Jul 2024` and `Aug 2024` both start on 2024-07-01. Ignore it.
@@ -93,6 +97,16 @@ npm run prettier:verify
 - Creating a new period does not move existing expenses (user decision).
 
 Master-detail fields are mandatory on standard Lightning record forms, so auto-linking only kicks in for API, Apex or custom-UI inserts. `Expense_Record_Page` (Dynamic Forms) is the Expense record page.
+
+**Reports and dashboards.**
+- In master-detail, `Expense__c` has no standalone report type. Report on it through `CustomEntityCustomEntity$Accounting_for_Expenses_and_Income__c$Expense__c` ("Periods with Expenses").
+- The user's old private reports on `CustomEntity$Expense__c` became obsolete with the master-detail switch.
+- Versioned replacements live in folder `reports/Expenses`:
+  - `Current_Period_Expenses`, filtered on `Is_Current__c`;
+  - `Expenses_by_Period`;
+  - `Period_Balance`.
+- Dashboard: `dashboards/Expenses_Dashboards/Expenses_Overview`, which runs as the logged-in user.
+- Report column API names come from `GET /services/data/v63.0/analytics/reportTypes/<type>`.
 
 **Scratch / unused code:**
 - `AccountTrigger` is experimental and references non-existent `Order` fields.
