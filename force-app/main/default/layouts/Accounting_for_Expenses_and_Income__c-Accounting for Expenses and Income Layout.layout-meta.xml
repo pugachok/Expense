@@ -27,10 +27,6 @@
                 <field>Is_Current__c</field>
             </layoutItems>
             <layoutItems>
-                <behavior>Edit</behavior>
-                <field>All_Expenses__c</field>
-            </layoutItems>
-            <layoutItems>
                 <behavior>Readonly</behavior>
                 <field>Total_Expenses__c</field>
             </layoutItems>

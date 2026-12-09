@@ -1,9 +1,11 @@
 /**
  * Keeps Period_End__c of all periods in step when a period is created, deleted, restored or its start date changes.
+ * Creating the newest period (salary day) also queues the summary email of the period that just ended.
  */
 public with sharing class AccountingPeriodTriggerHandler extends TriggerHandler {
 	public override void afterInsert(List<SObject> newRecords, Map<Id, SObject> newRecordMap) {
 		AccountingPeriodService.recalculatePeriodEnds();
+		PeriodSummaryEmailJob.enqueueForNewestPeriod(newRecordMap.keySet());
 	}
 
 	public override void afterUpdate(List<SObject> oldRecords, List<SObject> newRecords, Map<Id, SObject> oldRecordMap, Map<Id, SObject> newRecordMap) {

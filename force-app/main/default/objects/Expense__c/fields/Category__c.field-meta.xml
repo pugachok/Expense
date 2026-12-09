@@ -69,7 +69,7 @@
             <value>
                 <fullName>health</fullName>
                 <default>false</default>
-                <label>health</label>
+                <label>Health</label>
             </value>
             <value>
                 <fullName>Technique</fullName>
@@ -85,22 +85,6 @@
                 <fullName>Other</fullName>
                 <default>false</default>
                 <label>Other</label>
-            </value>
-            <value>
-                <fullName>Car</fullName>
-                <default>false</default>
-                <label>Car</label>
-            </value>
-            <value>
-                <fullName>Refilling the car</fullName>
-                <default>false</default>
-                <label>Refilling the car</label>
-            </value>
-            <value>
-                <fullName>Dinner</fullName>
-                <default>false</default>
-                <isActive>false</isActive>
-                <label>Dinner</label>
             </value>
         </valueSetDefinition>
     </valueSet>

@@ -76,4 +76,224 @@ private class QuickExpenseControllerTest {
 		}
 		Assert.areEqual(3, messages.size(), 'Each invalid input is rejected: ' + messages);
 	}
+
+	private static final Date TODAY = Date.newInstance(2026, 12, 9);
+
+	private static void insertExpense(Decimal amount, Date paymentDate) {
+		insert new Expense__c(Amount__c = amount, Category__c = 'Groceries', Date_of_Payment__c = paymentDate);
+	}
+
+	// ---- New period ----
+
+	@IsTest
+	static void suggestPeriodNameUsesMonthOfStartPlus15Days() {
+		Assert.areEqual('December 2026', QuickExpenseController.suggestPeriodName(Date.newInstance(2026, 11, 27)), 'Late-month start names the next month');
+		Assert.areEqual('January 2027', QuickExpenseController.suggestPeriodName(Date.newInstance(2026, 12, 28)), 'December start rolls over the year');
+		Assert.areEqual('December 2026', QuickExpenseController.suggestPeriodName(Date.newInstance(2026, 12, 16)), '+15 days = Dec 31 stays in December');
+		Assert.areEqual('January 2027', QuickExpenseController.suggestPeriodName(Date.newInstance(2026, 12, 17)), '+15 days = Jan 1 is January');
+		Assert.areEqual('December 2026', QuickExpenseController.suggestPeriodName(Date.newInstance(2026, 12, 1)), 'Early-month start keeps the month');
+		Assert.areEqual('February 2028', QuickExpenseController.suggestPeriodName(Date.newInstance(2028, 2, 14)), 'Leap day Feb 29');
+		Assert.isNull(QuickExpenseController.suggestPeriodName(null), 'No date, no name');
+	}
+
+	@IsTest
+	static void formDataSuggestsNewPeriodFromLatestPeriod() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		insertPeriod('January 2027', Date.newInstance(2026, 12, 28), 1500);
+
+		QuickExpenseController.NewPeriodDefaults defaults = QuickExpenseController.getFormData().newPeriodDefaults;
+
+		Assert.areEqual(TODAY, defaults.startDate, 'Start defaults to today');
+		Assert.areEqual('December 2026', defaults.name, 'Name of today + 15 days');
+		Assert.areEqual(1500, defaults.income.intValue(), 'Income of the latest period by start date');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), defaults.currencyIsoCode, 'Currency of the latest period');
+	}
+
+	@IsTest
+	static void formDataNewPeriodDefaultsWithoutPeriods() {
+		QuickExpenseController.todayOverride = Date.newInstance(2026, 12, 28);
+
+		QuickExpenseController.NewPeriodDefaults defaults = QuickExpenseController.getFormData().newPeriodDefaults;
+
+		Assert.areEqual('January 2027', defaults.name, 'Name rolls over the year');
+		Assert.areEqual(0, defaults.income.intValue(), 'No income without periods');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), defaults.currencyIsoCode, 'User currency without periods');
+	}
+
+	@IsTest
+	static void createPeriodInsertsAndClosesPreviousPeriod() {
+		Accounting_for_Expenses_and_Income__c december = insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+
+		QuickExpenseController.PeriodSummary summary = QuickExpenseController.createPeriod(
+			'  January 2027 ', Date.newInstance(2026, 12, 28), 1200, UserInfo.getDefaultCurrency()
+		);
+
+		Accounting_for_Expenses_and_Income__c created = [
+			SELECT Name, Date_Period__c, All_Income__c, Period_End__c
+			FROM Accounting_for_Expenses_and_Income__c
+			WHERE Id = :summary.periodId
+		];
+		Assert.areEqual('January 2027', created.Name, 'Name is trimmed');
+		Assert.areEqual(Date.newInstance(2026, 12, 28), created.Date_Period__c, 'Start date');
+		Assert.areEqual(1200, created.All_Income__c.intValue(), 'Income');
+		Assert.isNull(created.Period_End__c, 'Latest period has no end');
+		Assert.areEqual('January 2027', summary.periodName, 'Summary name');
+		Assert.areEqual(Date.newInstance(2026, 12, 28), summary.startDate, 'Summary start');
+		Assert.areEqual(1200, summary.balance.intValue(), 'Balance = income with no expenses');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), summary.currencyIsoCode, 'Summary currency');
+
+		december = [SELECT Period_End__c FROM Accounting_for_Expenses_and_Income__c WHERE Id = :december.Id];
+		Assert.areEqual(Date.newInstance(2026, 12, 27), december.Period_End__c, 'Trigger closes the previous period');
+	}
+
+	@IsTest
+	static void createPeriodWithoutIncomeOrCurrencyUsesDefaults() {
+		QuickExpenseController.PeriodSummary summary = QuickExpenseController.createPeriod('January 2027', Date.newInstance(2026, 12, 28), null, null);
+
+		Accounting_for_Expenses_and_Income__c created = [SELECT All_Income__c FROM Accounting_for_Expenses_and_Income__c WHERE Id = :summary.periodId];
+		Assert.areEqual(0, created.All_Income__c, 'Null income is stored as 0');
+	}
+
+	@IsTest
+	static void createPeriodRejectsDuplicateStart() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+
+		try {
+			QuickExpenseController.createPeriod('Another', Date.newInstance(2026, 11, 27), 100, null);
+			Assert.fail('Expected an error');
+		} catch (AuraHandledException e) {
+			Assert.isTrue(e.getMessage().contains('"December 2026" already starts on 2026-11-27'), e.getMessage());
+		}
+		Assert.areEqual(1, [SELECT COUNT() FROM Accounting_for_Expenses_and_Income__c], 'Nothing inserted');
+	}
+
+	@IsTest
+	static void createPeriodValidatesInput() {
+		List<String> messages = new List<String>();
+		for (Integer i = 0; i < 3; i++) {
+			try {
+				if (i == 0) {
+					QuickExpenseController.createPeriod('  ', Date.newInstance(2026, 12, 28), 100, null);
+				} else if (i == 1) {
+					QuickExpenseController.createPeriod('January 2027', null, 100, null);
+				} else {
+					QuickExpenseController.createPeriod('January 2027', Date.newInstance(2026, 12, 28), -1, null);
+				}
+			} catch (AuraHandledException e) {
+				messages.add(e.getMessage());
+			}
+		}
+		Assert.areEqual(new List<String>{ 'Enter the period name.', 'Choose the start date.', 'Income cannot be negative.' }, messages, 'Each invalid input is rejected');
+		Assert.areEqual(0, [SELECT COUNT() FROM Accounting_for_Expenses_and_Income__c], 'Nothing inserted');
+	}
+
+	// ---- Comparison with the previous period ----
+
+	@IsTest
+	static void comparisonLessThanPreviousPeriod() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('November 2026', Date.newInstance(2026, 10, 29), 1000);
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		// Day 13 of December 2026 -> November 2026 window is 2026-10-29 .. 2026-11-10.
+		insertExpense(100, Date.newInstance(2026, 10, 29));
+		insertExpense(100, Date.newInstance(2026, 11, 10));
+		insertExpense(500, Date.newInstance(2026, 11, 11));
+		insertExpense(150, Date.newInstance(2026, 11, 30));
+		insertExpense(30, TODAY);
+		insertExpense(1000, Date.newInstance(2026, 12, 20));
+
+		QuickExpenseController.PeriodComparison comparison = QuickExpenseController.getFormData().comparison;
+
+		Assert.areEqual(13, comparison.dayOfPeriod, 'Day N = today - start + 1');
+		Assert.areEqual(180, comparison.spentSoFar.intValue(), 'Future-dated expenses are not spent yet');
+		Assert.areEqual('November 2026', comparison.previousPeriodName, 'Previous period');
+		Assert.areEqual(200, comparison.previousSameDay.intValue(), 'Previous period over the same 13 days');
+		Assert.areEqual(700, comparison.previousTotal.intValue(), 'Previous period full total');
+		Assert.areEqual(-10, comparison.percentDifference, '180 vs 200');
+		Assert.areEqual('less', comparison.trend, 'Trend');
+		Assert.areEqual('10% less than at this point last period', comparison.comparisonText, 'Wording');
+		Assert.isNotNull(comparison.currencyIsoCode, 'Corporate currency');
+	}
+
+	@IsTest
+	static void comparisonWindowIsCappedAtPreviousPeriodEnd() {
+		QuickExpenseController.todayOverride = TODAY;
+		Accounting_for_Expenses_and_Income__c previous = insertPeriod('Short', Date.newInstance(2026, 11, 20), 1000);
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		insertExpense(100, Date.newInstance(2026, 11, 26));
+		// Explicitly linked to the previous period but dated after its end: in the total, not in the same-day window.
+		insert new Expense__c(Amount__c = 50, Category__c = 'Groceries', Date_of_Payment__c = Date.newInstance(2026, 11, 28), Accounting_for_Expenses__c = previous.Id);
+		insertExpense(250, Date.newInstance(2026, 12, 1));
+
+		QuickExpenseController.PeriodComparison comparison = QuickExpenseController.getFormData().comparison;
+
+		Assert.areEqual(100, comparison.previousSameDay.intValue(), 'Window ends on the previous period end');
+		Assert.areEqual(150, comparison.previousTotal.intValue(), 'Total includes every expense of the period');
+		Assert.areEqual(150, comparison.percentDifference, '250 vs 100');
+		Assert.areEqual('more', comparison.trend, 'Trend');
+		Assert.areEqual('150% more than at this point last period', comparison.comparisonText, 'Wording');
+	}
+
+	@IsTest
+	static void comparisonWithoutPreviousPeriod() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		insertExpense(150, Date.newInstance(2026, 11, 30));
+
+		QuickExpenseController.PeriodComparison comparison = QuickExpenseController.getFormData().comparison;
+
+		Assert.areEqual(13, comparison.dayOfPeriod, 'Day N is shown anyway');
+		Assert.areEqual(150, comparison.spentSoFar.intValue(), 'Spent so far');
+		Assert.isNull(comparison.previousPeriodName, 'No previous period');
+		Assert.isNull(comparison.previousTotal, 'No previous total');
+		Assert.isNull(comparison.percentDifference, 'Nothing to compare with');
+		Assert.isNull(comparison.comparisonText, 'Comparison hidden');
+	}
+
+	@IsTest
+	static void comparisonHiddenWhenPreviousSameDayIsZero() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('November 2026', Date.newInstance(2026, 10, 29), 1000);
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		insertExpense(500, Date.newInstance(2026, 11, 20));
+		insertExpense(150, Date.newInstance(2026, 11, 30));
+
+		QuickExpenseController.PeriodComparison comparison = QuickExpenseController.getFormData().comparison;
+
+		Assert.areEqual(0, comparison.previousSameDay.intValue(), 'Nothing spent by day 13 last period');
+		Assert.areEqual(500, comparison.previousTotal.intValue(), 'Previous total still shown');
+		Assert.isNull(comparison.trend, 'Comparison hidden');
+		Assert.isNull(comparison.comparisonText, 'Comparison hidden');
+	}
+
+	@IsTest
+	static void applyDifferenceMath() {
+		QuickExpenseController.PeriodComparison comparison = new QuickExpenseController.PeriodComparison();
+		comparison.spentSoFar = 112;
+		comparison.previousSameDay = 100;
+		QuickExpenseController.applyDifference(comparison);
+		Assert.areEqual(12, comparison.percentDifference, 'More');
+		Assert.areEqual('12% more than at this point last period', comparison.comparisonText, 'More wording');
+
+		comparison.spentSoFar = 92;
+		QuickExpenseController.applyDifference(comparison);
+		Assert.areEqual(-8, comparison.percentDifference, 'Less');
+		Assert.areEqual('8% less than at this point last period', comparison.comparisonText, 'Less wording');
+
+		comparison.spentSoFar = 100.4;
+		QuickExpenseController.applyDifference(comparison);
+		Assert.areEqual(0, comparison.percentDifference, 'Rounds to 0');
+		Assert.areEqual('same', comparison.trend, 'Same');
+
+		comparison.spentSoFar = 0;
+		QuickExpenseController.applyDifference(comparison);
+		Assert.areEqual(-100, comparison.percentDifference, 'Nothing spent yet');
+		Assert.areEqual('less', comparison.trend, 'Less');
+
+		comparison.previousSameDay = 0;
+		QuickExpenseController.applyDifference(comparison);
+		Assert.isNull(comparison.percentDifference, 'No base, no comparison');
+		Assert.isNull(comparison.trend, 'No base, no trend');
+	}
 }

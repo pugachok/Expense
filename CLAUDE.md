@@ -18,7 +18,6 @@ Salesforce DX project for a personal expense/income tracker on a Developer Editi
   - `objects/Expense__c`
   - `objects/Income__c`
   - `objects/Org_Specific_Setting__mdt`
-  - `objects/Exchange_Rates__c` (unused)
 - `customMetadata/Org_Specific_Setting.Run_All_Triggers.md-meta.xml`: the trigger kill switch.
 - UI: `tabs/`, `flexipages/Expenses_UtilityBar.flexipage-meta.xml`, and the layouts and list views of the objects above.
 - `docs/expenses-plan.md`: current refactor plan and rollout order.
@@ -76,7 +75,8 @@ npm run prettier:verify
   - `Balance__c = All_Income__c - Total_Expenses__c`.
   - No Apex computes sums.
 - `Period_End__c` is the day before the next period's start (empty for the latest period). `AccountingPeriodTrigger` → `AccountingPeriodService.recalculatePeriodEnds()` recomputes it for all periods on insert, delete, undelete or start-date change. `Is_Current__c` (formula) marks the period that contains today.
-- `All_Expenses__c` is the legacy Apex-maintained total, kept for comparison. It differs from the roll-up only in periods with foreign-currency expenses, because the roll-up uses today's rates.
+- `Expense__c.Another_name__c` is labelled "Description". The API name is historical.
+- `Expense__c.Category__c` is a restricted picklist. `Cat` means the pet.
 - `Income__c` exists but is unused (0 records). It has a plain lookup and no trigger.
 - Known bad data: `Jul 2024` and `Aug 2024` both start on 2024-07-01. Ignore it.
 
@@ -98,6 +98,23 @@ npm run prettier:verify
 
 Master-detail fields are mandatory on standard Lightning record forms, so auto-linking only kicks in for API, Apex or custom-UI inserts. `Expense_Record_Page` (Dynamic Forms) is the Expense record page.
 
+**Quick Expense extras.** `QuickExpenseController.getFormData` also returns:
+- `comparison`: spent so far versus the previous period on the same day, using aggregate SUMs in the corporate currency;
+- `newPeriodDefaults`: the suggested name is the month of start date + 15 days, and income and currency are copied from the latest period.
+
+`createPeriod` rejects a duplicate `Date_Period__c`.
+
+**Period summary email.** When a period is inserted and it is the newest one, `AccountingPeriodTriggerHandler.afterInsert` → `PeriodSummaryEmailJob` (Queueable) emails the running user a summary of the period before it. `PeriodSummaryService.build` produces the content:
+- totals;
+- top 5 categories;
+- change versus the period before;
+- the 3 largest expenses.
+
+Details:
+- Inserting an older (backfill) period, or more than 5 periods at once, sends nothing.
+- In tests, set `PeriodSummaryEmailJob.sendingEnabled = false` to switch sending off.
+- GROUP BY currency sums come back in the corporate currency (HUF). The service converts them for periods in other currencies.
+
 **Reports and dashboards.**
 - In master-detail, `Expense__c` has no standalone report type. Report on it through `CustomEntityCustomEntity$Accounting_for_Expenses_and_Income__c$Expense__c` ("Periods with Expenses").
 - The user's old private reports on `CustomEntity$Expense__c` became obsolete with the master-detail switch.
@@ -107,10 +124,3 @@ Master-detail fields are mandatory on standard Lightning record forms, so auto-l
   - `Period_Balance`.
 - Dashboard: `dashboards/Expenses_Dashboards/Expenses_Overview`, which runs as the logged-in user.
 - Report column API names come from `GET /services/data/v63.0/analytics/reportTypes/<type>`.
-
-**Scratch / unused code:**
-- `AccountTrigger` is experimental and references non-existent `Order` fields.
-- `AccountTriggerHandler` is empty.
-- `ChatGPTService` makes an OpenAI callout with a hard-coded blank API key.
-
-Leave them alone unless asked. Their removal is pending in `docs/expenses-plan.md`, stage 4.

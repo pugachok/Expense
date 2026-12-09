@@ -1,26 +1,135 @@
 <template>
     <div class="slds-p-around_small" onkeyup={handleKeyUp}>
-        <template lwc:if={currentPeriod}>
+        <template lwc:if={loaded}>
             <div class="slds-box slds-box_x-small slds-theme_shade slds-m-bottom_small">
-                <div class="slds-text-title_bold">{currentPeriod.periodName}</div>
-                <div class="slds-grid slds-grid_align-spread slds-m-top_xx-small">
-                    <span>Spent</span>
-                    <lightning-formatted-number
-                        value={currentPeriod.totalExpenses}
-                        format-style="currency"
-                        currency-code={currentPeriod.currencyIsoCode}
-                        maximum-fraction-digits="0"
-                    ></lightning-formatted-number>
+                <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                    <template lwc:if={currentPeriod}>
+                        <span class="slds-text-title_bold">{currentPeriod.periodName}</span>
+                    </template>
+                    <template lwc:else>
+                        <span class="slds-text-color_weak">No current period</span>
+                    </template>
+                    <template lwc:if={showNewPeriodLink}>
+                        <lightning-button
+                            variant="base"
+                            label="New period"
+                            icon-name="utility:add"
+                            onclick={handleNewPeriodOpen}
+                        ></lightning-button>
+                    </template>
                 </div>
-                <div class="slds-grid slds-grid_align-spread">
-                    <span>Balance</span>
-                    <lightning-formatted-number
-                        value={currentPeriod.balance}
-                        format-style="currency"
-                        currency-code={currentPeriod.currencyIsoCode}
-                        maximum-fraction-digits="0"
-                    ></lightning-formatted-number>
-                </div>
+
+                <template lwc:if={currentPeriod}>
+                    <template lwc:if={comparison}>
+                        <div class="slds-text-body_small slds-text-color_weak">Day {comparison.dayOfPeriod} of the period</div>
+                    </template>
+                    <div class="slds-grid slds-grid_align-spread slds-m-top_xx-small">
+                        <span>Spent</span>
+                        <lightning-formatted-number
+                            value={currentPeriod.totalExpenses}
+                            format-style="currency"
+                            currency-code={currentPeriod.currencyIsoCode}
+                            maximum-fraction-digits="0"
+                        ></lightning-formatted-number>
+                    </div>
+                    <div class="slds-grid slds-grid_align-spread">
+                        <span>Balance</span>
+                        <lightning-formatted-number
+                            value={currentPeriod.balance}
+                            format-style="currency"
+                            currency-code={currentPeriod.currencyIsoCode}
+                            maximum-fraction-digits="0"
+                        ></lightning-formatted-number>
+                    </div>
+
+                    <template lwc:if={hasComparison}>
+                        <div class={comparisonClass}>{comparison.comparisonText}</div>
+                        <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak">
+                            <span>So far / same day last period</span>
+                            <span>
+                                <lightning-formatted-number
+                                    value={comparison.spentSoFar}
+                                    format-style="currency"
+                                    currency-code={comparison.currencyIsoCode}
+                                    maximum-fraction-digits="0"
+                                ></lightning-formatted-number>
+                                /
+                                <lightning-formatted-number
+                                    value={comparison.previousSameDay}
+                                    format-style="currency"
+                                    currency-code={comparison.currencyIsoCode}
+                                    maximum-fraction-digits="0"
+                                ></lightning-formatted-number>
+                            </span>
+                        </div>
+                    </template>
+                    <template lwc:if={hasPreviousTotal}>
+                        <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak">
+                            <span>Last period total</span>
+                            <lightning-formatted-number
+                                value={comparison.previousTotal}
+                                format-style="currency"
+                                currency-code={comparison.currencyIsoCode}
+                                maximum-fraction-digits="0"
+                            ></lightning-formatted-number>
+                        </div>
+                    </template>
+                </template>
+
+                <template lwc:if={showNewPeriod}>
+                    <div class="slds-m-top_small" onkeyup={handleNewPeriodKeyUp}>
+                        <template lwc:if={newPeriodError}>
+                            <div class="slds-text-color_error slds-m-bottom_x-small" role="alert">{newPeriodError}</div>
+                        </template>
+                        <lightning-input
+                            class="period-field period-name"
+                            label="Name"
+                            required
+                            max-length="80"
+                            value={newPeriodName}
+                            onchange={handleNewPeriodNameChange}
+                        ></lightning-input>
+                        <lightning-input
+                            class="period-field"
+                            type="date"
+                            label="Start date"
+                            required
+                            value={newPeriodStartDate}
+                            onchange={handleNewPeriodStartChange}
+                        ></lightning-input>
+                        <lightning-input
+                            class="period-field"
+                            type="number"
+                            label="Income"
+                            step="0.01"
+                            min="0"
+                            value={newPeriodIncome}
+                            onchange={handleNewPeriodIncomeChange}
+                        ></lightning-input>
+                        <lightning-combobox
+                            class="period-field"
+                            label="Currency"
+                            options={currencies}
+                            value={newPeriodCurrency}
+                            required
+                            onchange={handleNewPeriodCurrencyChange}
+                        ></lightning-combobox>
+                        <div class="slds-grid slds-grid_align-end slds-m-top_small">
+                            <lightning-button
+                                class="slds-m-right_x-small"
+                                label="Cancel"
+                                disabled={creatingPeriod}
+                                onclick={handleNewPeriodCancel}
+                            ></lightning-button>
+                            <lightning-button
+                                variant="brand"
+                                label="Create"
+                                disabled={creatingPeriod}
+                                onclick={handleNewPeriodCreate}
+                            ></lightning-button>
+                        </div>
+                    </div>
+                </template>
             </div>
         </template>
 
@@ -79,7 +188,7 @@
             <lightning-button variant="brand" label="Save" disabled={saving} onclick={handleSave}></lightning-button>
         </div>
 
-        <template lwc:if={saving}>
+        <template lwc:if={busy}>
             <lightning-spinner alternative-text="Saving" size="small"></lightning-spinner>
         </template>
     </div>
