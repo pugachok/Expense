@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "Salesforce-Expenses": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@salesforce/mcp",
+        "--orgs",
+        "exp",
+        "--toolsets",
+        "all",
+        "--allow-non-ga-tools"
+      ],
+      "env": {}
+    }
+  }
+}
