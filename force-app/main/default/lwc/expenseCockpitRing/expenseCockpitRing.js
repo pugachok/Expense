@@ -1,14 +1,24 @@
 import { LightningElement, api } from 'lwc';
-import { prefersReducedMotion } from 'c/expenseCockpitFormat';
+import { formatNumber, fractionDigits, prefersReducedMotion } from 'c/expenseCockpitFormat';
 
 const SIZE = 200;
 const STROKE = 14;
 const RADIUS = (SIZE - STROKE) / 2 - 4;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+// Usable width for centre text inside the ring (viewBox units).
+const TEXT_WIDTH = (RADIUS - STROKE / 2) * 2 * 0.86;
+const AMOUNT_MAX_FONT = 30;
+const COUNT_DURATION_MS = 900;
+
+function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+}
 
 /**
  * Animated progress ring (SVG). The fill sweeps from 0 to `percent` on first render and moves smoothly on changes.
- * An optional tick marks `pacePercent` (where the fill should be on an even pace). Centre content goes in the slot.
+ * An optional tick marks `pacePercent` (where the fill should be on an even pace).
+ * Centre text (caption, amount that counts up, sub line) is drawn inside the SVG, so it stays centred and scales
+ * with the ring in every browser, including the Salesforce mobile app.
  */
 export default class ExpenseCockpitRing extends LightningElement {
     /** 0..100+ ; anything above 100 draws a full ring. */
@@ -18,9 +28,90 @@ export default class ExpenseCockpitRing extends LightningElement {
     /** 'ok', 'warn' or 'over'. */
     @api tone = 'ok';
     @api label;
+    /** Small uppercase line above the amount, e.g. 'Left · HUF'. */
+    @api caption;
+    /** Line below the amount, e.g. 'of 1 116 060 HUF'. */
+    @api subText;
+    @api currencyCode;
 
     shownPercent = 0;
+    shownAmount = 0;
+    _amount = 0;
     _started = false;
+    _connected = false;
+    _frame;
+
+    @api
+    get amount() {
+        return this._amount;
+    }
+    set amount(v) {
+        this._amount = Number(v) || 0;
+        if (this._connected) {
+            this.countTo(this._amount);
+        }
+    }
+
+    connectedCallback() {
+        this._connected = true;
+        this.countTo(this._amount);
+    }
+
+    disconnectedCallback() {
+        this._connected = false;
+        if (this._frame && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this._frame);
+        }
+    }
+
+    countTo(target) {
+        if (this._frame && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this._frame);
+        }
+        const from = this.shownAmount;
+        if (from === target || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+            this.shownAmount = target;
+            return;
+        }
+        const start = Date.now();
+        const step = () => {
+            const t = Math.min(1, (Date.now() - start) / COUNT_DURATION_MS);
+            this.shownAmount = from + (target - from) * easeOutCubic(t);
+            if (t < 1) {
+                // eslint-disable-next-line @lwc/lwc/no-async-operation
+                this._frame = requestAnimationFrame(step);
+            } else {
+                this.shownAmount = target;
+                this._frame = undefined;
+            }
+        };
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        this._frame = requestAnimationFrame(step);
+    }
+
+    get amountText() {
+        return formatNumber(this.shownAmount, this.currencyCode, fractionDigits(this._amount, this.currencyCode));
+    }
+
+    // Font size from the final value's length, so the text never overflows the ring and doesn't jump while counting.
+    get amountFontSize() {
+        const finalText = formatNumber(this._amount, this.currencyCode, fractionDigits(this._amount, this.currencyCode));
+        const size = TEXT_WIDTH / (Math.max(finalText.length, 1) * 0.6);
+        return Math.min(AMOUNT_MAX_FONT, size).toFixed(1);
+    }
+
+    get captionText() {
+        return (this.caption || '').toUpperCase();
+    }
+
+    get hasSubText() {
+        return !!this.subText;
+    }
+
+    get subFontSize() {
+        const size = TEXT_WIDTH / (Math.max((this.subText || '').length, 1) * 0.56);
+        return Math.min(12, size).toFixed(1);
+    }
 
     renderedCallback() {
         if (this._started) {

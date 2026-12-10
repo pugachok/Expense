@@ -365,6 +365,10 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
         return this.isPast ? 'Saved' : 'Left';
     }
 
+    get ringCaption() {
+        return this.iso ? `${this.remainingCaption} · ${this.iso}` : this.remainingCaption;
+    }
+
     get ringSubText() {
         return this.income > 0 ? `of ${formatMoney(this.income, this.iso)}` : 'No income set';
     }

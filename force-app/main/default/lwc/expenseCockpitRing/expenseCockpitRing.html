@@ -15,9 +15,11 @@
             <template lwc:if={hasPace}>
                 <circle class="pace-tick" cx={paceX} cy={paceY} r="5"></circle>
             </template>
+            <text class="t-caption" x="100" y="74" text-anchor="middle">{captionText}</text>
+            <text class="t-amount" x="100" y="111" text-anchor="middle" font-size={amountFontSize}>{amountText}</text>
+            <template lwc:if={hasSubText}>
+                <text class="t-sub" x="100" y="136" text-anchor="middle" font-size={subFontSize}>{subText}</text>
+            </template>
         </svg>
-        <div class="center">
-            <slot></slot>
-        </div>
     </div>
 </template>

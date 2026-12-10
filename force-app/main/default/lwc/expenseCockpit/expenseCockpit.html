@@ -76,13 +76,16 @@
                 <section class="xp-card xp-hero cp-hero" aria-label="Period overview">
                     <div class="hero-ring">
                         <div class="ring-box">
-                            <c-expense-cockpit-ring percent={ringPercent} pace-percent={pacePercent} tone={ringTone} label={ringLabel}>
-                                <span class="ring-caption">{remainingCaption} · {iso}</span>
-                                <span class="ring-amount">
-                                    <c-expense-cockpit-amount value={remainingAbs} currency-code={iso} hide-currency></c-expense-cockpit-amount>
-                                </span>
-                                <span class="ring-sub">{ringSubText}</span>
-                            </c-expense-cockpit-ring>
+                            <c-expense-cockpit-ring
+                                percent={ringPercent}
+                                pace-percent={pacePercent}
+                                tone={ringTone}
+                                label={ringLabel}
+                                caption={ringCaption}
+                                amount={remainingAbs}
+                                currency-code={iso}
+                                sub-text={ringSubText}
+                            ></c-expense-cockpit-ring>
                         </div>
                         <template lwc:if={showAllowance}>
                             <div class={allowanceClass}>
