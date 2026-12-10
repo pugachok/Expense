@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ListView xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Buys_and_Sells</fullName>
+    <columns>NAME</columns>
+    <columns>Date__c</columns>
+    <columns>Type__c</columns>
+    <columns>Foreign_Amount__c</columns>
+    <columns>Foreign_Currency__c</columns>
+    <columns>Amount__c</columns>
+    <columns>Rate__c</columns>
+    <columns>Note__c</columns>
+    <columns>Period__c</columns>
+    <filterScope>Everything</filterScope>
+    <filters>
+        <field>Type__c</field>
+        <operation>notEqual</operation>
+        <value>Opening</value>
+    </filters>
+    <label>Buys and Sells</label>
+</ListView>

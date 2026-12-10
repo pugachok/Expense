@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <LightningMessageChannel xmlns="http://soap.sforce.com/2006/04/metadata">
-    <description>Published by the Quick Expense form when an expense or a period is created; the cockpit refreshes on it.</description>
+    <description>Published by the Quick Expense form when an expense, a saving or a period is created; the cockpit refreshes on it.</description>
     <isExposed>true</isExposed>
     <lightningMessageFields>
-        <description>expenseCreated or periodCreated</description>
+        <description>expenseCreated, savingCreated or periodCreated</description>
         <fieldName>type</fieldName>
     </lightningMessageFields>
     <lightningMessageFields>
-        <description>Id of the created Expense__c or Accounting_for_Expenses_and_Income__c</description>
+        <description>Id of the created Expense__c, Saving__c or Accounting_for_Expenses_and_Income__c</description>
         <fieldName>recordId</fieldName>
     </lightningMessageFields>
     <lightningMessageFields>

@@ -2,6 +2,17 @@
     <div class="ring" role="img" aria-label={label}>
         <svg class="ring-svg" viewBox={viewBox} aria-hidden="true">
             <circle class="track" cx={center} cy={center} r={radius} stroke-width={strokeWidth}></circle>
+            <!-- Saved: reserved at the end of the ring, drawn counter-clockwise from the top. -->
+            <circle
+                class={savedClass}
+                cx={center}
+                cy={center}
+                r={radius}
+                stroke-width={strokeWidth}
+                stroke-dasharray={dashArray}
+                stroke-dashoffset={savedDashOffset}
+                transform={mirrorRotate}
+            ></circle>
             <circle
                 class={progressClass}
                 cx={center}

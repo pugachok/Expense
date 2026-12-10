@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>HUF_Amount_Estimated__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>HUF Amount was computed from exchange rates, not entered.</description>
+    <label>HUF Amount Estimated</label>
+    <trackTrending>false</trackTrending>
+    <type>Checkbox</type>
+</CustomField>

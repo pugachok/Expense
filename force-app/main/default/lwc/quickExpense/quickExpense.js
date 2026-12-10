@@ -10,6 +10,7 @@ import getFormData from '@salesforce/apex/QuickExpenseController.getFormData';
 import getQuickPicks from '@salesforce/apex/QuickExpenseController.getQuickPicks';
 import createExpense from '@salesforce/apex/QuickExpenseController.createExpense';
 import createPeriod from '@salesforce/apex/QuickExpenseController.createPeriod';
+import createSaving from '@salesforce/apex/QuickExpenseController.createSaving';
 import getStyles from '@salesforce/apex/CategoryStyleService.getStyles';
 
 const MONTH_NAMES = [
@@ -31,8 +32,18 @@ const FALLBACK_COLOR = '#94A3B8';
 const FALLBACK_ICON = '💸';
 const DESCRIPTION_MAX = 20; // Expense__c.Another_name__c length
 const AMOUNT_MAX_INT_DIGITS = 12;
+const NOTE_MAX = 80; // Saving__c.Note__c length
 const SUCCESS_MS = 1100;
 const MINIMIZE_DELAY_MS = 650;
+const MODE_KEY = 'quickExpense.mode';
+const MODE_EXPENSE = 'expense';
+const MODE_SAVING = 'saving';
+const BUY = 'Buy';
+const SELL = 'Sell';
+
+function clampPercent(value) {
+    return Math.min(100, Math.max(0, Number(value) || 0));
+}
 
 // Same rule as QuickExpenseController.suggestPeriodName: English month and year of start + 15 days,
 // e.g. 2026-11-27 -> 'December 2026', 2026-12-28 -> 'January 2027'.
@@ -208,7 +219,40 @@ function colorVars(color) {
     return `--cat: ${safe}; --cat-soft: ${hexToRgba(safe, 0.1)}; --cat-bubble: ${hexToRgba(safe, 0.16)}; --cat-ring: ${hexToRgba(safe, 0.35)};`;
 }
 
+// Live-formats an amount input in place and keeps the caret after the same digits. Returns { normalized, display }.
+function applyAmountInput(input) {
+    const raw = input.value;
+    const caret = typeof input.selectionStart === 'number' ? input.selectionStart : raw.length;
+    const significantBefore = [...raw.slice(0, caret)].filter(isAmountChar).length;
+    const parsed = parseAmountInput(raw);
+    const display = parsed.display;
+    if (input.value !== display) {
+        input.value = display;
+        let position = 0;
+        let seen = 0;
+        while (position < display.length && seen < significantBefore) {
+            if (isAmountChar(display[position]) || display[position] === SEPARATORS.decimal) {
+                seen++;
+            }
+            position++;
+        }
+        try {
+            input.setSelectionRange(position, position);
+        } catch (e) {
+            // some input types do not support selection
+        }
+    }
+    return parsed;
+}
+
+function numberOf(normalized) {
+    const value = Number(normalized);
+    return normalized && !isNaN(value) ? value : 0;
+}
+
 export default class QuickExpense extends LightningElement {
+    mode = MODE_EXPENSE; // 'expense' | 'saving'
+
     amount = ''; // normalized, e.g. '2500.5'
     amountDisplay = ''; // as shown in the input, e.g. '2 500,5'
     amountError;
@@ -228,6 +272,7 @@ export default class QuickExpense extends LightningElement {
     currentPeriod;
     comparison;
     newPeriodDefaults;
+    savings; // getFormData().savings: rates, goal, this period's net saved
     loaded = false;
     error;
     saving = false;
@@ -242,6 +287,17 @@ export default class QuickExpense extends LightningElement {
     newPeriodCurrency;
     newPeriodError;
     creatingPeriod = false;
+
+    // Saving mode (the date chips and paymentDate are shared with expense mode)
+    savingType = BUY;
+    savingCurrency;
+    foreignAmount = ''; // normalized, savingCurrency: the main amount (hero)
+    foreignAmountDisplay = '';
+    foreignAmountError;
+    hufAmount = ''; // normalized, user currency: paid (Buy) / received (Sell), optional
+    hufAmountDisplay = '';
+    hufAmountError;
+    note = '';
 
     wiredFormData;
     wiredQuickPicks;
@@ -271,6 +327,10 @@ export default class QuickExpense extends LightningElement {
             this.currentPeriod = data.currentPeriod;
             this.comparison = data.comparison;
             this.newPeriodDefaults = data.newPeriodDefaults;
+            this.savings = data.savings;
+            if (!this.savingCurrency && data.savings) {
+                this.savingCurrency = data.savings.defaultCurrency;
+            }
             this.loaded = true;
             this.error = undefined;
         } else if (error) {
@@ -290,6 +350,16 @@ export default class QuickExpense extends LightningElement {
         this.wiredQuickPicks = result;
         if (result.data) {
             this.quickPicks = result.data;
+        }
+    }
+
+    connectedCallback() {
+        try {
+            if (window.sessionStorage && window.sessionStorage.getItem(MODE_KEY) === MODE_SAVING) {
+                this.mode = MODE_SAVING;
+            }
+        } catch (e) {
+            // storage unavailable: start in expense mode
         }
     }
 
@@ -330,31 +400,76 @@ export default class QuickExpense extends LightningElement {
         return this.comparison && this.comparison.dayOfPeriod ? `Day ${this.comparison.dayOfPeriod}` : undefined;
     }
 
-    get spentText() {
-        return this.currentPeriod
-            ? formatMoney(this.currentPeriod.totalExpenses || 0, this.currentPeriod.currencyIsoCode, 0)
-            : '';
+    get spentValue() {
+        return this.currentPeriod ? Number(this.currentPeriod.totalExpenses) || 0 : 0;
     }
 
-    get balanceText() {
-        return this.currentPeriod
-            ? formatMoney(this.currentPeriod.balance || 0, this.currentPeriod.currencyIsoCode, 0)
-            : '';
+    get netSavingsValue() {
+        return this.currentPeriod ? Number(this.currentPeriod.netSavings) || 0 : 0;
     }
 
-    get balanceClass() {
-        const negative = this.currentPeriod && Number(this.currentPeriod.balance) < 0;
-        return `xp-amount stat-value${negative ? ' stat-value_negative' : ''}`;
-    }
-
-    // Spent share of the period income (income = spent + balance).
-    get spentRatio() {
+    // Income = All_Income__c; older payloads without it: spent + balance.
+    get incomeValue() {
         if (!this.currentPeriod) {
-            return null;
+            return 0;
         }
-        const spent = Number(this.currentPeriod.totalExpenses) || 0;
-        const income = spent + (Number(this.currentPeriod.balance) || 0);
-        return income > 0 ? Math.min(1, Math.max(0, spent / income)) : null;
+        if (this.currentPeriod.income !== undefined && this.currentPeriod.income !== null) {
+            return Number(this.currentPeriod.income) || 0;
+        }
+        return this.spentValue + (Number(this.currentPeriod.balance) || 0);
+    }
+
+    // Money left until payday after savings.
+    get freeValue() {
+        if (!this.currentPeriod) {
+            return 0;
+        }
+        if (this.currentPeriod.freeBalance !== undefined && this.currentPeriod.freeBalance !== null) {
+            return Number(this.currentPeriod.freeBalance) || 0;
+        }
+        return (Number(this.currentPeriod.balance) || 0) - this.netSavingsValue;
+    }
+
+    get periodCurrency() {
+        return this.currentPeriod ? this.currentPeriod.currencyIsoCode : undefined;
+    }
+
+    get spentText() {
+        return this.currentPeriod ? formatMoney(this.spentValue, this.periodCurrency, 0) : '';
+    }
+
+    get hasSaved() {
+        return this.netSavingsValue > 0;
+    }
+
+    get savedText() {
+        return formatMoney(this.netSavingsValue, this.periodCurrency, 0);
+    }
+
+    get freeText() {
+        return this.currentPeriod ? formatMoney(this.freeValue, this.periodCurrency, 0) : '';
+    }
+
+    get incomeText() {
+        return formatMoney(this.incomeValue, this.periodCurrency, 0);
+    }
+
+    get freeClass() {
+        return `xp-amount free-value${this.freeValue < 0 ? ' stat-value_negative' : ''}`;
+    }
+
+    get spentRatio() {
+        const income = this.incomeValue;
+        return income > 0 ? Math.min(1, Math.max(0, this.spentValue / income)) : null;
+    }
+
+    // Saved share of income, drawn after the spent segment (never past the end of the bar).
+    get savedRatio() {
+        const income = this.incomeValue;
+        if (!(income > 0) || !this.hasSaved) {
+            return 0;
+        }
+        return Math.min(1 - (this.spentRatio || 0), this.netSavingsValue / income);
     }
 
     get hasProgress() {
@@ -365,12 +480,30 @@ export default class QuickExpense extends LightningElement {
         return `width: ${Math.round((this.spentRatio || 0) * 100)}%;`;
     }
 
+    get savedProgressStyle() {
+        return `width: ${Math.round(this.savedRatio * 100)}%;`;
+    }
+
+    get progressWarning() {
+        return (this.spentRatio || 0) + this.savedRatio > 0.9;
+    }
+
     get progressClass() {
-        return `progress-fill${this.spentRatio > 0.9 ? ' progress-fill_warning' : ''}`;
+        return `progress-fill${this.progressWarning ? ' progress-fill_warning' : ''}`;
+    }
+
+    get spentDotClass() {
+        return `legend-dot${this.progressWarning ? ' legend-dot_warning' : ''}`;
+    }
+
+    get progressValue() {
+        return Math.round(((this.spentRatio || 0) + this.savedRatio) * 100);
     }
 
     get progressLabel() {
-        return `${Math.round((this.spentRatio || 0) * 100)}% of income spent`;
+        const spent = Math.round((this.spentRatio || 0) * 100);
+        const saved = Math.round(this.savedRatio * 100);
+        return saved > 0 ? `${spent}% of income spent, ${saved}% saved` : `${spent}% of income spent`;
     }
 
     // Spending less than last period is good news.
@@ -575,32 +708,10 @@ export default class QuickExpense extends LightningElement {
     }
 
     handleAmountInput(event) {
-        const input = event.target;
-        const raw = input.value;
-        const caret = typeof input.selectionStart === 'number' ? input.selectionStart : raw.length;
-        const significantBefore = [...raw.slice(0, caret)].filter(isAmountChar).length;
-        const { normalized, display } = parseAmountInput(raw);
-
+        const { normalized, display } = applyAmountInput(event.target);
         this.amount = normalized;
         this.amountDisplay = display;
         this.amountError = undefined;
-        if (input.value !== display) {
-            input.value = display;
-            // Put the caret back after the same number of digits.
-            let position = 0;
-            let seen = 0;
-            while (position < display.length && seen < significantBefore) {
-                if (isAmountChar(display[position]) || display[position] === SEPARATORS.decimal) {
-                    seen++;
-                }
-                position++;
-            }
-            try {
-                input.setSelectionRange(position, position);
-            } catch (e) {
-                // some input types do not support selection
-            }
-        }
     }
 
     setAmount(value) {
@@ -839,6 +950,10 @@ export default class QuickExpense extends LightningElement {
 
     // ---- Description ----
 
+    get dateInputLabel() {
+        return this.isSavingMode ? 'Date' : 'Date of payment';
+    }
+
     get descriptionMax() {
         return DESCRIPTION_MAX;
     }
@@ -855,6 +970,9 @@ export default class QuickExpense extends LightningElement {
     // ---- Actions ----
 
     get primaryLabel() {
+        if (this.isSavingMode) {
+            return this.savingPrimaryLabel;
+        }
         if (this.justAdded === 'primary') {
             return 'Added ✓';
         }
@@ -884,7 +1002,10 @@ export default class QuickExpense extends LightningElement {
     }
 
     get successAnnouncement() {
-        return this.justAdded ? 'Expense added' : '';
+        if (!this.justAdded) {
+            return '';
+        }
+        return this.isSavingMode ? 'Saving recorded' : 'Expense added';
     }
 
     // Tapping anywhere outside the currency picker closes it.
@@ -900,14 +1021,22 @@ export default class QuickExpense extends LightningElement {
             this.focusAmount(false);
             return;
         }
-        // Enter in a text field = Save & New. Buttons and tiles handle Enter themselves.
+        // Enter in a text field = Save & New (expense) or Save (saving). Buttons and tiles handle Enter themselves.
         if (event.key === 'Enter' && !event.isComposing && event.target && event.target.tagName === 'INPUT') {
-            this.save(true);
+            if (this.isSavingMode) {
+                this.saveSaving();
+            } else {
+                this.save(true);
+            }
         }
     }
 
     handleSave() {
-        this.save(false);
+        if (this.isSavingMode) {
+            this.saveSaving();
+        } else {
+            this.save(false);
+        }
     }
 
     handleSaveAndNew() {
@@ -1017,6 +1146,430 @@ export default class QuickExpense extends LightningElement {
             this.paymentDate = todayIso();
             this.showDateInput = false;
         }
+        this.focusAmount(false);
+    }
+
+    // ---- Mode ----
+
+    get isExpenseMode() {
+        return this.mode !== MODE_SAVING;
+    }
+
+    get isSavingMode() {
+        return this.mode === MODE_SAVING;
+    }
+
+    get expenseModeClass() {
+        return `segment segment_mode${this.isExpenseMode ? ' segment_selected' : ''}`;
+    }
+
+    get savingModeClass() {
+        return `segment segment_mode${this.isSavingMode ? ' segment_selected' : ''}`;
+    }
+
+    get expenseModePressed() {
+        return this.isExpenseMode ? 'true' : 'false';
+    }
+
+    get savingModePressed() {
+        return this.isSavingMode ? 'true' : 'false';
+    }
+
+    handleModeChange(event) {
+        const mode = event.currentTarget.dataset.mode === MODE_SAVING ? MODE_SAVING : MODE_EXPENSE;
+        if (mode === this.mode) {
+            return;
+        }
+        this.mode = mode;
+        this.error = undefined;
+        this.showCurrencyPicker = false;
+        try {
+            window.sessionStorage.setItem(MODE_KEY, mode);
+        } catch (e) {
+            // not remembered, that's fine
+        }
+        this.focusAmount(false);
+    }
+
+    // ---- Saving: type, amounts, currency ----
+
+    get isBuy() {
+        return this.savingType !== SELL;
+    }
+
+    get buyClass() {
+        return `segment${this.isBuy ? ' segment_selected' : ''}`;
+    }
+
+    get sellClass() {
+        return `segment${this.isBuy ? '' : ' segment_selected'}`;
+    }
+
+    get buyPressed() {
+        return this.isBuy ? 'true' : 'false';
+    }
+
+    get sellPressed() {
+        return this.isBuy ? 'false' : 'true';
+    }
+
+    handleSavingType(event) {
+        this.savingType = event.currentTarget.dataset.value === SELL ? SELL : BUY;
+        this.error = undefined;
+    }
+
+    get userCurrency() {
+        return (this.savings && this.savings.userCurrency) || this.currencyIsoCode;
+    }
+
+    // The hero: the amount in the saving currency.
+    get foreignAmountLabel() {
+        return this.isBuy ? 'You buy' : 'You sell';
+    }
+
+    get foreignAmountValue() {
+        return numberOf(this.foreignAmount);
+    }
+
+    get hufAmountValue() {
+        return numberOf(this.hufAmount);
+    }
+
+    get foreignAmountStyle() {
+        return `width: ${(this.foreignAmountDisplay || '0').length + 0.4}ch;`;
+    }
+
+    get foreignAmountInputClass() {
+        return `amount-input xp-amount xp-amount-xl${this.foreignAmountError ? ' amount-input_invalid' : ''}`;
+    }
+
+    get foreignAmountWrapClass() {
+        return `amount-field${this.foreignAmountError ? ' amount-field_invalid' : ''}`;
+    }
+
+    get foreignAmountInvalid() {
+        return this.foreignAmountError ? 'true' : 'false';
+    }
+
+    handleForeignAmountInput(event) {
+        const { normalized, display } = applyAmountInput(event.target);
+        this.foreignAmount = normalized;
+        this.foreignAmountDisplay = display;
+        this.foreignAmountError = undefined;
+    }
+
+    handleHufAmountInput(event) {
+        const { normalized, display } = applyAmountInput(event.target);
+        this.hufAmount = normalized;
+        this.hufAmountDisplay = display;
+        this.hufAmountError = undefined;
+    }
+
+    get savingCurrencyList() {
+        return (this.savings && this.savings.currencies) || [];
+    }
+
+    // The currency that one tap on the chip switches to (the next one in the list); undefined with a single currency.
+    get nextSavingCurrency() {
+        const list = this.savingCurrencyList;
+        if (list.length < 2) {
+            return undefined;
+        }
+        const index = list.findIndex((option) => option.isoCode === this.savingCurrency);
+        return list[(index + 1) % list.length].isoCode;
+    }
+
+    get canSwitchSavingCurrency() {
+        return Boolean(this.nextSavingCurrency);
+    }
+
+    get savingCurrencyChipLabel() {
+        const next = this.nextSavingCurrency;
+        return next ? `Currency ${this.savingCurrency}. Switch to ${next}` : `Currency ${this.savingCurrency || ''}`;
+    }
+
+    handleSavingCurrencySwitch() {
+        const next = this.nextSavingCurrency;
+        if (next) {
+            this.savingCurrency = next;
+            this.error = undefined;
+        }
+    }
+
+    get selectedSavingCurrency() {
+        return this.savingCurrencyList.find((option) => option.isoCode === this.savingCurrency);
+    }
+
+    // User currency per 1 unit of savingCurrency at the org's current rate; null without a rate.
+    get savingUnitPrice() {
+        const option = this.selectedSavingCurrency;
+        if (!option) {
+            return null;
+        }
+        if (Number(option.rate) > 0) {
+            return 1 / Number(option.rate);
+        }
+        return Number(option.unitPrice) > 0 ? Number(option.unitPrice) : null;
+    }
+
+    // The currency amount in the user currency at the current rate, as SavingTriggerHandler estimates it; null without
+    // an amount or a rate.
+    get estimatedHuf() {
+        const unitPrice = this.savingUnitPrice;
+        if (!unitPrice || !(this.foreignAmountValue > 0)) {
+            return null;
+        }
+        return this.foreignAmountValue * unitPrice;
+    }
+
+    get hufLabel() {
+        return `${this.isBuy ? 'You paid' : 'You received'} (${this.userCurrency || ''})`;
+    }
+
+    get hufPlaceholder() {
+        const estimate = this.estimatedHuf;
+        return estimate ? `≈ ${formatNumber(estimate, 0)} at current rate` : 'Leave empty to estimate';
+    }
+
+    get rateHint() {
+        const currency = this.savingCurrency;
+        const user = this.userCurrency;
+        if (!currency) {
+            return '';
+        }
+        if (this.foreignAmountValue > 0 && this.hufAmountValue > 0) {
+            return `Rate ≈ ${formatNumber(this.hufAmountValue / this.foreignAmountValue, 2)} ${user}/${currency}`;
+        }
+        const estimate = this.estimatedHuf;
+        if (estimate) {
+            return `≈ ${formatMoney(estimate, user, 0)} at current rate (estimate)`;
+        }
+        const unitPrice = this.savingUnitPrice;
+        if (unitPrice) {
+            return `1 ${currency} ≈ ${formatMoney(unitPrice, user, 2)} at current rate`;
+        }
+        return '';
+    }
+
+    // ---- Saving: note ----
+
+    get noteMax() {
+        return NOTE_MAX;
+    }
+
+    get noteCounter() {
+        const length = (this.note || '').length;
+        return length >= NOTE_MAX - 10 ? `${length}/${NOTE_MAX}` : undefined;
+    }
+
+    handleNoteChange(event) {
+        this.note = event.target.value;
+    }
+
+    // ---- Saving: goal (Buy only) ----
+
+    get showGoal() {
+        const savings = this.savings;
+        return Boolean(
+            this.isBuy &&
+                this.currentPeriod &&
+                savings &&
+                savings.goalCurrency &&
+                Number(savings.goalMax) > 0 &&
+                savings.netSaved !== undefined &&
+                savings.netSaved !== null
+        );
+    }
+
+    get netSavedInGoal() {
+        return (this.savings && Number(this.savings.netSavedInGoalCurrency)) || 0;
+    }
+
+    // Goal currency per 1 unit of savingCurrency; null without a rate.
+    get savingGoalUnitRate() {
+        const savings = this.savings;
+        if (!savings || !savings.goalCurrency) {
+            return null;
+        }
+        if (this.savingCurrency === savings.goalCurrency) {
+            return 1;
+        }
+        const option = this.selectedSavingCurrency;
+        if (option && Number(option.goalUnitRate) > 0) {
+            return Number(option.goalUnitRate);
+        }
+        // Older server response: go through the user currency.
+        const unitPrice = this.savingUnitPrice;
+        return unitPrice && Number(savings.goalRate) > 0 ? unitPrice * Number(savings.goalRate) : null;
+    }
+
+    // The currency amount being entered, in goal currency (converted at the current rate for another currency).
+    get pendingInGoal() {
+        if (!this.showGoal || !(this.foreignAmountValue > 0)) {
+            return 0;
+        }
+        const rate = this.savingGoalUnitRate;
+        return rate ? this.foreignAmountValue * rate : 0;
+    }
+
+    get pendingConverted() {
+        return this.pendingInGoal > 0 && this.savingCurrency !== this.savings.goalCurrency;
+    }
+
+    get goalRangeText() {
+        const savings = this.savings;
+        return `goal ${formatNumber(Number(savings.goalMin) || 0, 0)}–${formatMoney(savings.goalMax, savings.goalCurrency, 0)}`;
+    }
+
+    get goalText() {
+        const savings = this.savings;
+        const netSaved = Number(savings.netSaved) || 0;
+        if (netSaved === 0 && this.netSavedInGoal === 0) {
+            return `This period: nothing saved yet · ${this.goalRangeText}`;
+        }
+        const approx = savings.netSavedInGoalEstimated ? '≈ ' : '';
+        return `This period: ${approx}${formatMoney(this.netSavedInGoal, savings.goalCurrency, 0)} · ${this.goalRangeText}`;
+    }
+
+    get goalSavedPercent() {
+        return Math.round(clampPercent((this.netSavedInGoal * 100) / Number(this.savings.goalMax)));
+    }
+
+    get goalSavedStyle() {
+        return `width: ${this.goalSavedPercent}%;`;
+    }
+
+    get goalPendingStyle() {
+        const pending = clampPercent((this.pendingInGoal * 100) / Number(this.savings.goalMax));
+        return `width: ${Math.min(100 - this.goalSavedPercent, Math.round(pending))}%;`;
+    }
+
+    get showGoalMin() {
+        const min = Number(this.savings.goalMin);
+        return min > 0 && min < Number(this.savings.goalMax);
+    }
+
+    get goalMinStyle() {
+        return `left: ${clampPercent((Number(this.savings.goalMin) * 100) / Number(this.savings.goalMax))}%;`;
+    }
+
+    get goalAriaLabel() {
+        return `${this.goalSavedPercent}% of the savings goal`;
+    }
+
+    get goalAfterText() {
+        const savings = this.savings;
+        const pending = this.pendingInGoal;
+        const total = this.netSavedInGoal + pending;
+        const reached = Number(savings.goalMin) > 0 && total >= Number(savings.goalMin);
+        if (pending > 0) {
+            const approx = this.pendingConverted || savings.netSavedInGoalEstimated ? '≈ ' : '';
+            return `With this one: ${approx}${formatMoney(total, savings.goalCurrency, 0)}${reached ? ' · goal reached ✓' : ''}`;
+        }
+        return reached ? 'Goal reached ✓' : undefined;
+    }
+
+    // ---- Saving: save ----
+
+    get savingPrimaryLabel() {
+        if (this.justAdded === 'primary') {
+            return this.isBuy ? 'Saved ✓' : 'Sold ✓';
+        }
+        if (this.saving && this.savingTarget === 'primary') {
+            return 'Saving…';
+        }
+        const currency = this.savingCurrency || '';
+        const amount = this.foreignAmountValue;
+        if (this.isBuy) {
+            return amount > 0 ? `Save ${formatMoney(amount, currency)}` : `Save to ${currency}`;
+        }
+        return amount > 0 ? `Sell ${formatMoney(amount, currency)}` : `Sell ${currency}`;
+    }
+
+    validateSaving() {
+        let valid = true;
+        if (!(this.foreignAmountValue > 0)) {
+            this.foreignAmountError = 'Enter an amount greater than zero';
+            valid = false;
+        }
+        if (this.hufAmount && !(this.hufAmountValue > 0)) {
+            this.hufAmountError = 'Enter an amount greater than zero, or leave it empty';
+            valid = false;
+        }
+        if (!this.savingCurrency) {
+            this.error = 'Choose the currency.';
+            valid = false;
+        }
+        if (!this.paymentDate) {
+            this.error = 'Choose the date.';
+            valid = false;
+        }
+        if (this.foreignAmountError) {
+            this.focusAmount(true);
+        }
+        return valid;
+    }
+
+    async saveSaving() {
+        if (this.saving) {
+            return;
+        }
+        this.error = undefined;
+        if (!this.validateSaving()) {
+            return;
+        }
+        this.saving = true;
+        this.savingTarget = 'primary';
+        const isBuy = this.isBuy;
+        try {
+            const note = (this.note || '').trim();
+            const result = await createSaving({
+                type: isBuy ? BUY : SELL,
+                amount: this.hufAmountValue > 0 ? this.hufAmountValue : null,
+                foreignCurrency: this.savingCurrency,
+                foreignAmount: this.foreignAmountValue,
+                savingDate: this.paymentDate,
+                note: note || null
+            });
+            const amountText = formatMoney(result.foreignAmount, result.foreignCurrency || this.savingCurrency);
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: isBuy ? 'Saving recorded' : 'Sale recorded',
+                    message: `${result.savingName} → ${result.period.periodName} · ${amountText}`,
+                    variant: 'success'
+                })
+            );
+            this.flashSuccess('primary');
+            notifyRecordUpdateAvailable([{ recordId: result.period.periodId }]);
+            this.publishEvent('savingCreated', result.savingId, result.period.periodId);
+            await this.refreshData();
+            this.resetSavingForm();
+            if (this.utilityId) {
+                const utilityId = this.utilityId;
+                // eslint-disable-next-line @lwc/lwc/no-async-operation
+                setTimeout(() => {
+                    Promise.resolve(minimize(utilityId)).catch(() => {});
+                }, MINIMIZE_DELAY_MS);
+            }
+        } catch (error) {
+            this.error = errorMessage(error);
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    resetSavingForm() {
+        this.savingType = BUY;
+        this.foreignAmount = '';
+        this.foreignAmountDisplay = '';
+        this.foreignAmountError = undefined;
+        this.hufAmount = '';
+        this.hufAmountDisplay = '';
+        this.hufAmountError = undefined;
+        this.note = '';
+        this.savingCurrency = this.savings ? this.savings.defaultCurrency : this.savingCurrency;
+        this.paymentDate = todayIso();
+        this.showDateInput = false;
         this.focusAmount(false);
     }
 }

@@ -44,6 +44,18 @@ private class PeriodSummaryServiceTest {
 		);
 	}
 
+	private static Saving__c newSaving(Id periodId, String type, Decimal amount, String fx, Decimal foreignAmount) {
+		return new Saving__c(
+			Period__c = periodId,
+			Type__c = type,
+			Amount__c = amount,
+			Foreign_Currency__c = fx,
+			Foreign_Amount__c = foreignAmount,
+			Date__c = Date.newInstance(2026, 11, 2),
+			CurrencyIsoCode = ISO
+		);
+	}
+
 	private static Id periodId(String name) {
 		return [SELECT Id FROM Accounting_for_Expenses_and_Income__c WHERE Name = :name].Id;
 	}
@@ -91,11 +103,78 @@ private class PeriodSummaryServiceTest {
 		Assert.isTrue(text.contains('2. 20 000 ' + ISO + ', Eating out, Dinner <&>, 12 Nov 2026'), text);
 		Assert.isFalse(text.contains('Shopping'), 'Only top 5 categories');
 
+		Assert.areEqual(0, s.netSavings, 'Nothing saved');
+		Assert.areEqual(40000, s.freeBalance, 'Free balance = balance without savings');
+		Assert.isFalse(text.contains('Savings'), 'No savings section when nothing was saved');
+
 		String html = s.htmlBody;
+		Assert.isFalse(html.contains('Savings'), 'No savings section in HTML either');
 		Assert.isTrue(html.contains('November 2026 summary'), html);
 		Assert.isTrue(html.contains('360 000 ' + ISO), html);
 		Assert.isTrue(html.contains('Dinner &lt;&amp;&gt;'), 'Descriptions are escaped');
 		Assert.isFalse(html.contains('Dinner <&>'), 'No raw description');
+	}
+
+	@IsTest
+	static void savingsSection() {
+		TriggerHandler.enabledOverride = true;
+		Id november = periodId('November 2026');
+		insert new List<Saving__c>{
+			newSaving(november, 'Buy', 152000, 'EUR', 400),
+			newSaving(november, 'Buy', 32000, 'USD', 100),
+			newSaving(november, 'Sell', 19000, 'EUR', 50),
+			// Held before tracking started: not saved in November.
+			newSaving(november, 'Opening', 380000, 'EUR', 1000)
+		};
+
+		PeriodSummaryService.Summary s = PeriodSummaryService.build(november);
+
+		Assert.areEqual(165000, s.netSavings, '152 000 + 32 000 - 19 000, opening left out');
+		Assert.areEqual(41.3, s.savedPercent, '165 000 / 400 000');
+		Assert.areEqual(-125000, s.freeBalance, '400 000 - 360 000 - 165 000');
+		Assert.areEqual(40000, s.balance, 'Balance unchanged');
+		Assert.areEqual(2, s.foreignSavings.size(), 'EUR and USD');
+		Assert.areEqual('EUR', s.foreignSavings[0].currencyCode, 'By code');
+		Assert.areEqual(350, s.foreignSavings[0].amount, '400 - 50, opening left out');
+		Assert.areEqual(100, s.foreignSavings[1].amount, 'USD');
+
+		String text = s.textBody;
+		Assert.isTrue(text.contains('Savings:'), text);
+		Assert.isTrue(text.contains('Saved: 165 000 ' + ISO + ' (41.3% of income)'), text);
+		Assert.isTrue(text.contains('In currency: 350 EUR, 100 USD'), text);
+		Assert.isTrue(text.contains('Free balance at the end: -125 000 ' + ISO), text);
+		Assert.isTrue(s.htmlBody.contains('Free balance at the end'), s.htmlBody);
+		Assert.isTrue(s.htmlBody.contains('350 EUR, 100 USD'), s.htmlBody);
+	}
+
+	@IsTest
+	static void savingsSectionWithoutIncome() {
+		TriggerHandler.enabledOverride = true;
+		Id december = periodId('December 2026');
+		Saving__c saving = newSaving(december, 'Buy', 10000, 'EUR', 25);
+		saving.Date__c = Date.newInstance(2026, 11, 28);
+		insert saving;
+
+		PeriodSummaryService.Summary s = PeriodSummaryService.build(december);
+
+		Assert.areEqual(10000, s.netSavings, 'Saved');
+		Assert.isNull(s.savedPercent, 'No income: no share');
+		Assert.areEqual(-10000, s.freeBalance, '0 - 0 - 10 000');
+		Assert.isTrue(s.textBody.contains('Saved: 10 000 ' + ISO + '\n'), s.textBody);
+		Assert.isTrue(s.textBody.contains('In currency: 25 EUR'), 'Entered currency amount: ' + s.textBody);
+	}
+
+	@IsTest
+	static void soldMoreThanBought() {
+		TriggerHandler.enabledOverride = true;
+		insert newSaving(periodId('November 2026'), 'Sell', 20000, 'EUR', 50);
+
+		PeriodSummaryService.Summary s = PeriodSummaryService.build(periodId('November 2026'));
+
+		Assert.areEqual(-20000, s.netSavings, 'Net sell');
+		Assert.areEqual(60000, s.freeBalance, 'Selling adds spendable money');
+		Assert.isTrue(s.textBody.contains('Taken from savings: 20 000 ' + ISO), s.textBody);
+		Assert.isTrue(s.textBody.contains('In currency: -50 EUR'), s.textBody);
 	}
 
 	@IsTest

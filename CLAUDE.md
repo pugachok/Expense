@@ -80,7 +80,15 @@ npm run prettier:verify
 - `Income__c` exists but is unused (0 records). It has a plain lookup and no trigger.
 - Known bad data: `Jul 2024` and `Aug 2024` both start on 2024-07-01. Ignore it.
 
-**Currency.** The org has multi-currency enabled. Use only the standard `CurrencyIsoCode`. Roll-ups convert child amounts into the period's currency at the current static rates; dated exchange rates (effective dates) are off. The old custom `Currency__c` picklists were removed.
+**Savings.** `Saving__c` records foreign currency bought or sold with salary money. It is a master-detail child of the period (`Period__c`, `Savings__r`), auto-linked by `Date__c` via `SavingTriggerHandler` → `AccountingPeriodService`.
+- `Foreign_Amount__c` (required) is the main amount in `Foreign_Currency__c` (EUR or USD).
+- `Amount__c` is the optional HUF side. When empty, it is estimated from `CurrencyType` rates and `HUF_Amount_Estimated__c` is set; a typed value is kept.
+- `Type__c` is Buy, Sell or Opening. Opening is money saved before tracking started: it counts in the piggy bank (holdings and cost basis) but never in a period.
+- `Signed_Amount__c` is +Buy, −Sell and 0 for Opening. It rolls up to the period's `Net_Savings__c`, so `Free_Balance__c = All_Income__c − Total_Expenses__c − Net_Savings__c` (money left until payday).
+- The goal lives in `Savings_Goal__mdt` record `Default` (500–1000 EUR).
+- `Foreign_Amount_Estimated__c` is legacy and always false.
+
+**Currency.** The org has multi-currency enabled. Use only the standard `CurrencyIsoCode`. Roll-ups convert child amounts into the period's currency at the current static rates; dated exchange rates (effective dates) are off. Rates (`CurrencyType`) are updated by hand; the last update was 2026-12-10 (EUR 371.06, USD 340.14, GBP 441.11 HUF). The old custom `Currency__c` picklists were removed.
 
 **Trigger framework.**
 - `TriggerHandler` is a virtual base class with no-op event methods and a `run()` that dispatches on `Trigger.operationType`.

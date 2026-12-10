@@ -16,6 +16,11 @@
  *   the same static rates the roll-up uses.
  * - The largest expenses are shown in their own currency but ranked by their value in the period currency.
  * - The previous period's total is converted into this period's currency before comparing.
+ *
+ * Savings (Saving__c): the savings section shows Net_Savings__c (buys minus sells, period roll-up), its share of the
+ * income, the net foreign amounts per currency and Free_Balance__c (income - spent - net savings). 'Opening' rows
+ * (money held before tracking started) are not savings of the period and are left out. No section when nothing was
+ * saved.
  */
 public with sharing class PeriodSummaryService {
 	public static final Integer TOP_CATEGORY_COUNT = 5;
@@ -34,6 +39,14 @@ public with sharing class PeriodSummaryService {
 		public Decimal totalSpent = 0;
 		public Decimal income = 0;
 		public Decimal balance = 0;
+		/** Net_Savings__c: bought minus sold in the period, period currency. */
+		public Decimal netSavings = 0;
+		/** netSavings / income * 100, one decimal; null without income. */
+		public Decimal savedPercent;
+		/** Free_Balance__c: income - spent - net savings. */
+		public Decimal freeBalance = 0;
+		/** Net foreign amount per currency (buys minus sells), non-zero only, by currency code. */
+		public List<ForeignLine> foreignSavings = new List<ForeignLine>();
 		/** Up to TOP_CATEGORY_COUNT, largest first. */
 		public List<CategoryLine> topCategories = new List<CategoryLine>();
 		/** null when there is no period before this one. */
@@ -55,6 +68,13 @@ public with sharing class PeriodSummaryService {
 		public Decimal amount;
 		/** Share of totalSpent in %, one decimal. */
 		public Decimal sharePercent;
+	}
+
+	public class ForeignLine {
+		public String currencyCode;
+		public Decimal amount = 0;
+		/** Some of it was estimated from exchange rates, not entered. */
+		public Boolean estimated = false;
 	}
 
 	public class ExpenseLine {
@@ -90,7 +110,7 @@ public with sharing class PeriodSummaryService {
 			return null;
 		}
 		List<Accounting_for_Expenses_and_Income__c> periods = [
-			SELECT Id, Name, Date_Period__c, Period_End__c, CurrencyIsoCode, Total_Expenses__c, All_Income__c, Balance__c
+			SELECT Id, Name, Date_Period__c, Period_End__c, CurrencyIsoCode, Total_Expenses__c, All_Income__c, Balance__c, Net_Savings__c, Free_Balance__c
 			FROM Accounting_for_Expenses_and_Income__c
 			WHERE Id = :periodId
 		];
@@ -109,8 +129,14 @@ public with sharing class PeriodSummaryService {
 		summary.totalSpent = nvl(period.Total_Expenses__c);
 		summary.income = nvl(period.All_Income__c);
 		summary.balance = nvl(period.Balance__c);
+		summary.netSavings = nvl(period.Net_Savings__c);
+		summary.freeBalance = period.Free_Balance__c != null ? period.Free_Balance__c : summary.income - summary.totalSpent - summary.netSavings;
+		if (summary.income != 0) {
+			summary.savedPercent = (summary.netSavings / summary.income * 100).setScale(1, System.RoundingMode.HALF_UP);
+		}
 
 		addCategories(summary, rates);
+		addSavings(summary);
 		addExpenses(summary, rates);
 		addComparison(summary, period, rates);
 
@@ -191,6 +217,59 @@ public with sharing class PeriodSummaryService {
 			line.sharePercent = summary.totalSpent == 0 ? 0 : (line.amount / summary.totalSpent * 100).setScale(1, System.RoundingMode.HALF_UP);
 			summary.topCategories.add(line);
 		}
+	}
+
+	private static void addSavings(Summary summary) {
+		Id periodId = summary.periodId;
+		Map<String, ForeignLine> byCurrency = new Map<String, ForeignLine>();
+		for (AggregateResult row : [
+			SELECT Type__c savingType, Foreign_Currency__c fx, Foreign_Amount_Estimated__c estimated, SUM(Foreign_Amount__c) foreign
+			FROM Saving__c
+			WHERE Period__c = :periodId AND Type__c != 'Opening' AND Foreign_Currency__c != NULL
+			GROUP BY Type__c, Foreign_Currency__c, Foreign_Amount_Estimated__c
+			ORDER BY Foreign_Currency__c
+		]) {
+			String fx = (String) row.get('fx');
+			ForeignLine line = byCurrency.get(fx);
+			if (line == null) {
+				line = new ForeignLine();
+				line.currencyCode = fx;
+				byCurrency.put(fx, line);
+			}
+			Decimal foreign = nvl((Decimal) row.get('foreign'));
+			line.amount += (String) row.get('savingType') == 'Sell' ? -foreign : foreign;
+			line.estimated = line.estimated || (Boolean) row.get('estimated') == true;
+		}
+		List<String> codes = new List<String>(byCurrency.keySet());
+		codes.sort();
+		for (String code : codes) {
+			if (byCurrency.get(code).amount != 0) {
+				summary.foreignSavings.add(byCurrency.get(code));
+			}
+		}
+	}
+
+	/** true when the period has savings worth a section. */
+	private static Boolean hasSavings(Summary s) {
+		return s.netSavings != 0 || !s.foreignSavings.isEmpty();
+	}
+
+	private static String savedLine(Summary s) {
+		String label = s.netSavings < 0 ? 'Taken from savings: ' : 'Saved: ';
+		String result = label + formatAmount(s.netSavings.abs(), s.currencyIsoCode);
+		if (s.savedPercent != null && s.netSavings > 0) {
+			result += ' (' + formatPercent(s.savedPercent) + '% of income)';
+		}
+		return result;
+	}
+
+	/** '1 000 EUR, ≈ 50 USD': ≈ marks amounts estimated from exchange rates. */
+	private static String foreignText(Summary s) {
+		List<String> parts = new List<String>();
+		for (ForeignLine line : s.foreignSavings) {
+			parts.add((line.estimated ? '≈ ' : '') + formatAmount(line.amount, line.currencyCode));
+		}
+		return String.join(parts, ', ');
 	}
 
 	private static void addExpenses(Summary summary, Map<String, Decimal> rates) {
@@ -276,10 +355,19 @@ public with sharing class PeriodSummaryService {
 			'Spent: ' + formatAmount(s.totalSpent, iso),
 			'Income: ' + formatAmount(s.income, iso),
 			'Balance: ' + formatAmount(s.balance, iso),
-			'',
-			comparisonSentence(s),
 			''
 		};
+		if (hasSavings(s)) {
+			lines.add('Savings:');
+			lines.add(savedLine(s));
+			if (!s.foreignSavings.isEmpty()) {
+				lines.add('In currency: ' + foreignText(s));
+			}
+			lines.add('Free balance at the end: ' + formatAmount(s.freeBalance, iso));
+			lines.add('');
+		}
+		lines.add(comparisonSentence(s));
+		lines.add('');
 		if (s.expenseCount == 0) {
 			lines.add('No expenses recorded in this period.');
 			return String.join(lines, '\n');
@@ -309,9 +397,21 @@ public with sharing class PeriodSummaryService {
 			'<tr><td ' + cell + '>Spent</td><td ' + num + '><b>' + esc(formatAmount(s.totalSpent, iso)) + '</b></td></tr>',
 			'<tr><td ' + cell + '>Income</td><td ' + num + '>' + esc(formatAmount(s.income, iso)) + '</td></tr>',
 			'<tr><td ' + cell + '>Balance</td><td ' + num + '><b style="color:' + (s.balance < 0 ? '#c23934' : '#2e844a') + ';">' + esc(formatAmount(s.balance, iso)) + '</b></td></tr>',
-			'</table>',
-			'<p>' + esc(comparisonSentence(s)) + '</p>'
+			'</table>'
 		};
+		if (hasSavings(s)) {
+			html.add('<h3 style="margin:16px 0 4px 0;">Savings</h3>');
+			html.add('<table style="border-collapse:collapse;margin-bottom:12px;">');
+			String savedLabel = s.netSavings < 0 ? 'Taken from savings' : 'Saved';
+			String savedShare = s.savedPercent != null && s.netSavings > 0 ? ' <span style="color:#666;">(' + esc(formatPercent(s.savedPercent)) + '% of income)</span>' : '';
+			html.add('<tr><td ' + cell + '>' + savedLabel + '</td><td ' + num + '><b style="color:#0284c7;">' + esc(formatAmount(s.netSavings.abs(), iso)) + '</b>' + savedShare + '</td></tr>');
+			if (!s.foreignSavings.isEmpty()) {
+				html.add('<tr><td ' + cell + '>In currency</td><td ' + num + '>' + esc(foreignText(s)) + '</td></tr>');
+			}
+			html.add('<tr><td ' + cell + '>Free balance at the end</td><td ' + num + '><b style="color:' + (s.freeBalance < 0 ? '#c23934' : '#2e844a') + ';">' + esc(formatAmount(s.freeBalance, iso)) + '</b></td></tr>');
+			html.add('</table>');
+		}
+		html.add('<p>' + esc(comparisonSentence(s)) + '</p>');
 		if (s.expenseCount == 0) {
 			html.add('<p>No expenses recorded in this period.</p>');
 		} else {

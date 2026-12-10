@@ -73,6 +73,7 @@ function monotonePath(points) {
 export default class ExpenseCockpitChart extends LightningElement {
     /** ExpenseCockpitController.DayPoint list. */
     @api days = [];
+    /** Money spread evenly over the period by the even-pace line: the cockpit passes income - net savings. */
     @api income = 0;
     /** Day of the period for the current period (today marker); empty otherwise. */
     @api todayDay;

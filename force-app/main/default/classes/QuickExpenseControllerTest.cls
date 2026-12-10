@@ -380,4 +380,274 @@ private class QuickExpenseControllerTest {
 		QuickExpenseController.todayOverride = TODAY;
 		Assert.isTrue(QuickExpenseController.getQuickPicks().isEmpty(), 'No expenses, no picks');
 	}
+
+	// ---- Savings ----
+
+	private static Map<String, Decimal> rates() {
+		Map<String, Decimal> rateByIso = new Map<String, Decimal>();
+		for (CurrencyType currencyType : [SELECT IsoCode, ConversionRate FROM CurrencyType WHERE IsActive = TRUE]) {
+			rateByIso.put(currencyType.IsoCode, currencyType.ConversionRate);
+		}
+		return rateByIso;
+	}
+
+	// amount in the user currency -> isoCode at the org's current rates
+	private static Decimal fromUserCurrency(Decimal amount, String isoCode) {
+		Map<String, Decimal> rateByIso = rates();
+		return amount.divide(rateByIso.get(UserInfo.getDefaultCurrency()), 10) * rateByIso.get(isoCode);
+	}
+
+	private static void assertClose(Decimal expected, Decimal actual, String message) {
+		Assert.isNotNull(actual, message);
+		Assert.isTrue(Math.abs(expected - actual) < 0.01, message + ': expected ' + expected + ', got ' + actual);
+	}
+
+	private static Savings_Goal__mdt euroGoal() {
+		return new Savings_Goal__mdt(Min_Amount__c = 500, Max_Amount__c = 1000, Currency__c = 'EUR');
+	}
+
+	// amount in isoCode -> user currency at the org's current rates
+	private static Decimal toUserCurrency(Decimal amount, String isoCode) {
+		Map<String, Decimal> rateByIso = rates();
+		return amount.divide(rateByIso.get(isoCode), 10) * rateByIso.get(UserInfo.getDefaultCurrency());
+	}
+
+	// amount in fromIso -> toIso at the org's current rates
+	private static Decimal convertAmount(Decimal amount, String fromIso, String toIso) {
+		Map<String, Decimal> rateByIso = rates();
+		return amount.divide(rateByIso.get(fromIso), 10) * rateByIso.get(toIso);
+	}
+
+	@IsTest
+	static void createSavingBuyWithBothAmountsKeepsHuf() {
+		Accounting_for_Expenses_and_Income__c period = insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+		insertExpense(50000, Date.newInstance(2026, 12, 1));
+
+		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
+			'Buy', 380000, 'EUR', 1000, Date.newInstance(2026, 12, 5), '  Wise  '
+		);
+
+		Saving__c saved = [
+			SELECT Period__c, Type__c, Amount__c, Foreign_Currency__c, Foreign_Amount__c, HUF_Amount_Estimated__c, Note__c, Date__c, CurrencyIsoCode
+			FROM Saving__c
+			WHERE Id = :result.savingId
+		];
+		Assert.areEqual(period.Id, saved.Period__c, 'Linked by the trigger');
+		Assert.areEqual('Buy', saved.Type__c, 'Type');
+		Assert.areEqual(1000, saved.Foreign_Amount__c, 'Currency amount as entered');
+		Assert.areEqual('EUR', saved.Foreign_Currency__c, 'Currency');
+		Assert.areEqual(380000, saved.Amount__c, 'Typed HUF side is kept');
+		Assert.isFalse(saved.HUF_Amount_Estimated__c, 'Typed, not estimated');
+		Assert.areEqual('Wise', saved.Note__c, 'Note is trimmed');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), saved.CurrencyIsoCode, 'Record currency = user currency');
+		Assert.isNotNull(result.savingName, 'Auto number returned');
+		Assert.areEqual('EUR', result.foreignCurrency, 'Currency returned');
+		Assert.areEqual(1000, result.foreignAmount, 'Currency amount returned');
+		Assert.isFalse(result.foreignAmountEstimated, 'Currency amount is never estimated');
+		Assert.areEqual(380000, result.hufAmount, 'HUF side returned');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), result.hufCurrency, 'HUF side currency returned');
+		Assert.isFalse(result.hufAmountEstimated, 'Flag returned');
+		Assert.areEqual(period.Id, result.period.periodId, 'Period returned');
+		Assert.areEqual(380000, result.period.netSavings.intValue(), 'Net savings roll-up');
+		Assert.areEqual(900000, result.period.income.intValue(), 'Income');
+		Assert.areEqual(850000, result.period.balance.intValue(), 'Balance ignores savings');
+		Assert.areEqual(470000, result.period.freeBalance.intValue(), 'Free = income - expenses - savings');
+	}
+
+	@IsTest
+	static void createSavingBuyWithCurrencyAmountOnlyEstimatesHuf() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+
+		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
+			'Buy', null, 'EUR', 1000, Date.newInstance(2026, 12, 5), null
+		);
+
+		Saving__c saved = [SELECT Amount__c, Foreign_Amount__c, HUF_Amount_Estimated__c FROM Saving__c WHERE Id = :result.savingId];
+		Assert.areEqual(1000, saved.Foreign_Amount__c, 'Currency amount as entered');
+		assertClose(toUserCurrency(1000, 'EUR'), saved.Amount__c, 'HUF side estimated from the current rates');
+		Assert.isTrue(saved.HUF_Amount_Estimated__c, 'Estimated flag');
+		Assert.isTrue(result.hufAmountEstimated, 'Estimated flag returned');
+		Assert.areEqual(saved.Amount__c, result.hufAmount, 'Estimated HUF side returned');
+		Assert.areEqual(saved.Amount__c.round(System.RoundingMode.HALF_UP), result.period.netSavings.round(System.RoundingMode.HALF_UP), 'An estimate counts in net savings');
+		Assert.areEqual(
+			(900000 - saved.Amount__c).round(System.RoundingMode.HALF_UP),
+			result.period.freeBalance.round(System.RoundingMode.HALF_UP),
+			'An estimate reduces the free balance'
+		);
+	}
+
+	@IsTest
+	static void createSavingSellWithoutHufIsEstimated() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+
+		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
+			'Sell', null, 'USD', 250, Date.newInstance(2026, 12, 5), '   '
+		);
+
+		Saving__c saved = [SELECT Amount__c, Foreign_Amount__c, HUF_Amount_Estimated__c, Note__c FROM Saving__c WHERE Id = :result.savingId];
+		Assert.areEqual(250, saved.Foreign_Amount__c, 'Currency amount as entered');
+		assertClose(toUserCurrency(250, 'USD'), saved.Amount__c, 'Estimated from the current rates');
+		Assert.isTrue(saved.HUF_Amount_Estimated__c, 'Estimated flag');
+		Assert.isTrue(result.hufAmountEstimated, 'Estimated flag returned');
+		Assert.isNull(saved.Note__c, 'Blank note is stored as null');
+		Assert.areEqual(-saved.Amount__c.round(System.RoundingMode.HALF_UP), result.period.netSavings.round(System.RoundingMode.HALF_UP), 'A sale reduces net savings');
+		Assert.areEqual(
+			(900000 + saved.Amount__c).round(System.RoundingMode.HALF_UP),
+			result.period.freeBalance.round(System.RoundingMode.HALF_UP),
+			'A sale adds to the free balance'
+		);
+	}
+
+	@IsTest
+	static void createSavingBeforeFirstPeriodFails() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+
+		try {
+			QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, Date.newInstance(2020, 1, 1), null);
+			Assert.fail('Expected an error');
+		} catch (AuraHandledException e) {
+			Assert.areEqual(AccountingPeriodService.noPeriodMessage(Date.newInstance(2020, 1, 1)), e.getMessage(), 'Trigger message is passed through');
+		}
+		Assert.areEqual(0, [SELECT COUNT() FROM Saving__c], 'Nothing inserted');
+	}
+
+	@IsTest
+	static void createSavingValidatesInput() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
+		Date day = Date.newInstance(2026, 12, 5);
+		List<String> messages = new List<String>();
+		for (Integer i = 0; i < 10; i++) {
+			try {
+				switch on i {
+					when 0 { QuickExpenseController.createSaving('Hold', null, 'EUR', 1000, day, null); }
+					when 1 { QuickExpenseController.createSaving(null, null, 'EUR', 1000, day, null); }
+					when 2 { QuickExpenseController.createSaving('Buy', null, 'GBP', 1000, day, null); }
+					when 3 { QuickExpenseController.createSaving('Buy', 380000, 'EUR', null, day, null); }
+					when 4 { QuickExpenseController.createSaving('Buy', null, 'EUR', 0, day, null); }
+					when 5 { QuickExpenseController.createSaving('Sell', null, 'USD', -5, day, null); }
+					when 6 { QuickExpenseController.createSaving('Buy', 0, 'EUR', 1000, day, null); }
+					when 7 { QuickExpenseController.createSaving('Buy', -1, 'EUR', 1000, day, null); }
+					when 8 { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, null, null); }
+					when else { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, day, 'x'.repeat(81)); }
+				}
+			} catch (AuraHandledException e) {
+				messages.add(e.getMessage());
+			}
+		}
+		String hufMessage = 'The ' + UserInfo.getDefaultCurrency() + ' amount must be greater than zero, or leave it empty.';
+		Assert.areEqual(
+			new List<String>{
+				'Choose Buy or Sell.',
+				'Choose Buy or Sell.',
+				'Choose the currency: EUR or USD.',
+				'Enter an amount in EUR greater than zero.',
+				'Enter an amount in EUR greater than zero.',
+				'Enter an amount in USD greater than zero.',
+				hufMessage,
+				hufMessage,
+				'Choose the date.',
+				'The note can be at most 80 characters.'
+			},
+			messages,
+			'Each invalid input is rejected'
+		);
+		Assert.areEqual(0, [SELECT COUNT() FROM Saving__c], 'Nothing inserted');
+	}
+
+	@IsTest
+	static void formDataSavingsBlock() {
+		QuickExpenseController.todayOverride = TODAY;
+		QuickExpenseController.goalOverride = euroGoal();
+		insertPeriod('November 2026', Date.newInstance(2026, 10, 29), 800000);
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+		insertExpense(50000, Date.newInstance(2026, 12, 1));
+		insert new List<Saving__c>{
+			new Saving__c(Type__c = 'Buy', Amount__c = 380000, Foreign_Currency__c = 'EUR', Foreign_Amount__c = 1000, Date__c = Date.newInstance(2026, 11, 27)),
+			new Saving__c(Type__c = 'Sell', Amount__c = 38000, Foreign_Currency__c = 'EUR', Foreign_Amount__c = 100, Date__c = Date.newInstance(2026, 12, 3)),
+			new Saving__c(Type__c = 'Buy', Amount__c = 32000, Foreign_Currency__c = 'USD', Foreign_Amount__c = 100, Date__c = Date.newInstance(2026, 12, 4)),
+			// Opening balance: never counted.
+			new Saving__c(Type__c = 'Opening', Amount__c = 1900000, Foreign_Currency__c = 'EUR', Foreign_Amount__c = 5000, Date__c = Date.newInstance(2026, 12, 2)),
+			// Previous period: not counted.
+			new Saving__c(Type__c = 'Buy', Amount__c = 99000, Foreign_Currency__c = 'EUR', Foreign_Amount__c = 250, Date__c = Date.newInstance(2026, 11, 1))
+		};
+
+		QuickExpenseController.FormData data = QuickExpenseController.getFormData();
+		QuickExpenseController.SavingsInfo savings = data.savings;
+
+		Assert.areEqual(UserInfo.getDefaultCurrency(), savings.userCurrency, 'HUF side is entered in the user currency');
+		Assert.areEqual(2, savings.currencies.size(), 'EUR and USD: ' + JSON.serialize(savings.currencies));
+		Assert.areEqual('EUR', savings.currencies[0].isoCode, 'Picklist order');
+		Assert.areEqual('USD', savings.currencies[1].isoCode, 'Picklist order');
+		for (QuickExpenseController.SavingCurrency option : savings.currencies) {
+			assertClose(fromUserCurrency(1, option.isoCode), option.rate, option.isoCode + ' per user currency unit');
+			assertClose(1 / fromUserCurrency(1, option.isoCode), option.unitPrice, 'User currency per ' + option.isoCode);
+			assertClose(convertAmount(1, option.isoCode, 'EUR'), option.goalUnitRate, 'Goal currency per ' + option.isoCode);
+		}
+		Assert.areEqual(1, savings.currencies[0].goalUnitRate, 'Goal currency per goal currency');
+		Assert.areEqual('EUR', savings.defaultCurrency, 'Goal currency first');
+		Assert.areEqual(500, savings.goalMin, 'Goal min');
+		Assert.areEqual(1000, savings.goalMax, 'Goal max');
+		Assert.areEqual('EUR', savings.goalCurrency, 'Goal currency');
+		assertClose(fromUserCurrency(1, 'EUR'), savings.goalRate, 'Goal rate');
+
+		Assert.areEqual(374000, savings.netSaved.intValue(), '380000 - 38000 + 32000');
+		Assert.areEqual(UserInfo.getDefaultCurrency(), savings.netSavedCurrency, 'Period currency');
+		Decimal expectedEur = 1000 - 100 + convertAmount(100, 'USD', 'EUR');
+		assertClose(expectedEur, savings.netSavedInGoalCurrency, 'Currency amounts: EUR as is, USD converted');
+		Assert.isTrue(savings.netSavedInGoalEstimated, 'USD converted at the current rates');
+		Integer expectedPercent = Math.min(100, (expectedEur * 100 / 1000).setScale(0, RoundingMode.HALF_UP).intValue());
+		Assert.areEqual(expectedPercent, savings.goalPercent, 'Share of the goal max');
+
+		Assert.areEqual(374000, data.currentPeriod.netSavings.intValue(), 'Header net savings');
+		Assert.areEqual(476000, data.currentPeriod.freeBalance.intValue(), '900000 - 50000 - 374000');
+		Assert.areEqual(850000, data.currentPeriod.balance.intValue(), 'Balance unchanged');
+	}
+
+	@IsTest
+	static void formDataSavingsGoalPercentIsCapped() {
+		QuickExpenseController.todayOverride = TODAY;
+		QuickExpenseController.goalOverride = euroGoal();
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+		insert new Saving__c(Type__c = 'Buy', Amount__c = 760000, Foreign_Currency__c = 'EUR', Foreign_Amount__c = 2000, Date__c = TODAY);
+
+		QuickExpenseController.SavingsInfo savings = QuickExpenseController.getFormData().savings;
+
+		Assert.areEqual(2000, savings.netSavedInGoalCurrency, 'Above the goal');
+		Assert.isFalse(savings.netSavedInGoalEstimated, 'Goal currency only: exact');
+		Assert.areEqual(100, savings.goalPercent, 'Capped at 100');
+	}
+
+	@IsTest
+	static void formDataSavingsWithoutPeriod() {
+		QuickExpenseController.todayOverride = TODAY;
+
+		QuickExpenseController.SavingsInfo savings = QuickExpenseController.getFormData().savings;
+
+		Assert.isNotNull(savings, 'Savings block without a period');
+		Assert.isFalse(savings.currencies.isEmpty(), 'Rates are there');
+		Assert.isNull(savings.netSaved, 'No period, no net saved');
+		Assert.isNull(savings.goalPercent, 'No period, no progress');
+		Savings_Goal__mdt goal = Savings_Goal__mdt.getInstance('Default');
+		if (goal != null) {
+			Assert.areEqual(goal.Min_Amount__c, savings.goalMin, 'Goal min from custom metadata');
+			Assert.areEqual(goal.Max_Amount__c, savings.goalMax, 'Goal max from custom metadata');
+			Assert.areEqual(goal.Currency__c, savings.goalCurrency, 'Goal currency from custom metadata');
+		} else {
+			Assert.isNull(savings.goalCurrency, 'No goal record');
+		}
+	}
+
+	@IsTest
+	static void formDataSavingsWithoutSavings() {
+		QuickExpenseController.todayOverride = TODAY;
+		QuickExpenseController.goalOverride = euroGoal();
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+
+		QuickExpenseController.FormData data = QuickExpenseController.getFormData();
+
+		Assert.areEqual(0, data.savings.netSaved, 'Nothing saved yet');
+		Assert.areEqual(0, data.savings.netSavedInGoalCurrency, 'Nothing saved yet');
+		Assert.areEqual(0, data.savings.goalPercent, 'No progress');
+		Assert.areEqual(900000, data.currentPeriod.freeBalance.intValue(), 'Free = income');
+	}
 }

@@ -76,6 +76,8 @@ force-app/main/default/tabs/standard-home.tab-meta.xml
 force-app/main/default/objects/*
 !force-app/main/default/objects/Accounting_for_Expenses_and_Income__c/
 !force-app/main/default/objects/Expense__c/
+!force-app/main/default/objects/Saving__c/
+!force-app/main/default/objects/Savings_Goal__mdt/
 !force-app/main/default/objects/Income__c/
 !force-app/main/default/objects/Org_Specific_Setting__mdt/
 !force-app/main/default/objects/Expense_Category_Style__mdt/
@@ -84,6 +86,7 @@ force-app/main/default/objects/*
 force-app/main/default/layouts/*
 !force-app/main/default/layouts/Accounting_for_Expenses_and_Income__c-*
 !force-app/main/default/layouts/Expense__c-*
+!force-app/main/default/layouts/Saving__c-*
 !force-app/main/default/layouts/Income__c-*
 !force-app/main/default/flexipages/
 force-app/main/default/flexipages/*

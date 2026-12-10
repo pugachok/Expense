@@ -14,8 +14,21 @@
  *   are made in one currency.
  * - Recent expenses keep their own amount and currency and also carry amountInPeriodCurrency.
  *
- * Four SOQL queries per call, whatever the data size: periods, currency rates, one aggregate over the period and the
- * previous one (grouped by period, category and date), and the latest expenses.
+ * Savings (Saving__c, foreign-currency purchases bought with part of the salary):
+ * - Net_Savings__c is the period roll-up of Signed_Amount__c (buys minus sells, in the period currency) and
+ *   Free_Balance__c = income - spent - net savings. Everything "left until payday" (remaining, daily allowance, the
+ *   even-pace line) is based on the spendable money, income - net savings, so put-aside money is not counted twice.
+ * - The period block lists the period's savings, the net foreign amounts per currency and the progress towards the
+ *   Savings_Goal__mdt 'Default' goal, other currencies converted into the goal currency at the current static rates.
+ * - The piggy bank sums all savings ever: holdings per currency, net HUF paid (aggregate SUM, so in the corporate
+ *   currency), their value now at the current static rates (CurrencyType: value = amount / rate) and gain or loss.
+ * - 'Opening' savings (held before tracking started) count only in the piggy bank, like a buy whose Amount__c is the
+ *   cost basis; Signed_Amount__c is 0 for them, so they never change a period's Net_Savings__c / Free_Balance__c, and
+ *   the period block leaves them out.
+ *
+ * Six SOQL queries per call, whatever the data size: periods, currency rates, one aggregate over the period and the
+ * previous one (grouped by period, category and date), the latest expenses, the period's savings and one aggregate
+ * over all savings.
  */
 public with sharing class ExpenseCockpitController {
 	public static final Integer RECENT_EXPENSE_COUNT = 20;
@@ -31,8 +44,27 @@ public with sharing class ExpenseCockpitController {
 	private static final String FALLBACK_ICON = '💸';
 	private static final Integer MAX_DAYS = 400;
 
+	public static final String SAVING_BUY = 'Buy';
+	public static final String SAVING_SELL = 'Sell';
+	/** Money saved before tracking started: part of the piggy bank, never "saved this period". */
+	public static final String SAVING_OPENING = 'Opening';
+	public static final String GOAL_BELOW = 'below';
+	public static final String GOAL_WITHIN = 'within';
+	public static final String GOAL_ABOVE = 'above';
+	private static final String GOAL_RECORD = 'Default';
+	private static final Integer MAX_SAVING_ROWS = 50;
+
 	@TestVisible
 	private static Date todayOverride;
+	/** Tests: replaces the Savings_Goal__mdt 'Default' record (set goalDisabled to simulate a missing one). */
+	@TestVisible
+	private static Savings_Goal__mdt goalOverride;
+	@TestVisible
+	private static Boolean goalDisabled = false;
+	/** Tests: replaces CurrencyType rates (ISO code -> units per 1 corporate unit). */
+	@TestVisible
+	private static Map<String, Decimal> ratesOverride;
+	private static String corporateIsoCode;
 
 	public class Cockpit {
 		/** false when the org has no period at all: everything else is empty. */
@@ -51,6 +83,10 @@ public with sharing class ExpenseCockpitController {
 		/** Up to RECENT_EXPENSE_COUNT, newest payment date first. */
 		@AuraEnabled public List<ExpenseRow> recentExpenses = new List<ExpenseRow>();
 		@AuraEnabled public Integer expenseCount = 0;
+		/** Savings of the selected period. */
+		@AuraEnabled public PeriodSavings savings;
+		/** All savings ever, whatever the selected period. */
+		@AuraEnabled public PiggyBank piggyBank;
 	}
 
 	public class PeriodInfo {
@@ -80,13 +116,24 @@ public with sharing class ExpenseCockpitController {
 	public class Totals {
 		@AuraEnabled public Decimal spent = 0;
 		@AuraEnabled public Decimal income = 0;
+		/** income - spent (Balance__c), savings not deducted. */
 		@AuraEnabled public Decimal balance = 0;
-		/** income - spent; negative when overspent. */
+		/** Free balance: income - spent - net savings; negative when overspent. */
 		@AuraEnabled public Decimal remaining = 0;
 		@AuraEnabled public Boolean overspent = false;
 		/** spent / income in %, one decimal; null when there is no income. */
 		@AuraEnabled public Decimal spentPercent;
-		/** Spending expected by today if the income were spread evenly over the period; current period only. */
+		/** Net_Savings__c: bought minus sold this period, in the period currency. */
+		@AuraEnabled public Decimal netSavings = 0;
+		/** Free_Balance__c: income - spent - net savings (same as remaining). */
+		@AuraEnabled public Decimal freeBalance = 0;
+		/** What may be spent: income - net savings. */
+		@AuraEnabled public Decimal spendable = 0;
+		/** netSavings / income in %, one decimal; null when there is no income. */
+		@AuraEnabled public Decimal savedPercent;
+		/** spent / spendable in %, one decimal; null when nothing is spendable. */
+		@AuraEnabled public Decimal spentOfSpendablePercent;
+		/** Spending expected by today if the spendable money were spread evenly over the period; current period only. */
 		@AuraEnabled public Decimal paceAmount;
 		/** spent - paceAmount: positive = ahead of the even pace (spending too fast). Current period only. */
 		@AuraEnabled public Decimal paceDifference;
@@ -133,6 +180,101 @@ public with sharing class ExpenseCockpitController {
 		@AuraEnabled public String trend;
 	}
 
+	public class PeriodSavings {
+		/** Period currency. */
+		@AuraEnabled public String currencyIsoCode;
+		/** Net_Savings__c: bought minus sold, in the period currency. */
+		@AuraEnabled public Decimal netSaved = 0;
+		/** Number of Saving__c records in the period, opening balances not counted. */
+		@AuraEnabled public Integer count = 0;
+		@AuraEnabled public Boolean hasSavings = false;
+		/** Net foreign amount per currency (buys minus sells), non-zero only, largest first. */
+		@AuraEnabled public List<ForeignAmount> foreign = new List<ForeignAmount>();
+		/** true when any foreign amount was estimated from the rates instead of entered. */
+		@AuraEnabled public Boolean anyEstimated = false;
+		/** null without a Savings_Goal__mdt 'Default' record. */
+		@AuraEnabled public SavingsGoal goal;
+		/** Newest first, up to MAX_SAVING_ROWS. */
+		@AuraEnabled public List<SavingRow> items = new List<SavingRow>();
+	}
+
+	public class ForeignAmount {
+		@AuraEnabled public String currencyCode;
+		@AuraEnabled public Decimal amount = 0;
+		@AuraEnabled public Boolean estimated = false;
+	}
+
+	public class SavingsGoal {
+		@AuraEnabled public Decimal minAmount;
+		@AuraEnabled public Decimal maxAmount;
+		@AuraEnabled public String currencyCode;
+		/** Net foreign savings of the period in the goal currency (other currencies at the current rates). */
+		@AuraEnabled public Decimal progress = 0;
+		/** true when converted from another currency or based on an estimated foreign amount. */
+		@AuraEnabled public Boolean progressApproximate = false;
+		/** 'below', 'within' or 'above' the min..max band. */
+		@AuraEnabled public String status;
+		/** minAmount - progress while below the minimum, else 0. */
+		@AuraEnabled public Decimal toMinimum = 0;
+		/** progress / minAmount in %, rounded; null without a minimum. */
+		@AuraEnabled public Integer percentOfMinimum;
+	}
+
+	public class SavingRow {
+		@AuraEnabled public Id id;
+		@AuraEnabled public String name;
+		/** 'Buy' or 'Sell'. */
+		@AuraEnabled public String type;
+		@AuraEnabled public Boolean isBuy = true;
+		/** Local-currency side (what was paid or received), in the record currency. */
+		@AuraEnabled public Decimal amount;
+		@AuraEnabled public String currencyIsoCode;
+		@AuraEnabled public String foreignCurrency;
+		@AuraEnabled public Decimal foreignAmount;
+		@AuraEnabled public Boolean estimated = false;
+		/** Rate__c: record currency per foreign unit. */
+		@AuraEnabled public Decimal rate;
+		@AuraEnabled public Date savingDate;
+		@AuraEnabled public String note;
+	}
+
+	public class PiggyBank {
+		@AuraEnabled public Boolean hasHoldings = false;
+		/** Currency of netPaid, value and gain: the corporate currency. */
+		@AuraEnabled public String currencyIsoCode;
+		/** Paid for buys minus received for sells. */
+		@AuraEnabled public Decimal netPaid = 0;
+		/** Holdings at the current rates. */
+		@AuraEnabled public Decimal value = 0;
+		/** value - netPaid. */
+		@AuraEnabled public Decimal gain = 0;
+		/** gain / netPaid in %, one decimal; null when netPaid <= 0. */
+		@AuraEnabled public Decimal gainPercent;
+		@AuraEnabled public Boolean anyEstimated = false;
+		/** One row per foreign currency, largest value first. */
+		@AuraEnabled public List<Holding> holdings = new List<Holding>();
+	}
+
+	public class Holding {
+		@AuraEnabled public String currencyCode;
+		/** Net foreign amount held: bought minus sold. */
+		@AuraEnabled public Decimal amount = 0;
+		@AuraEnabled public Boolean estimated = false;
+		/** In the corporate currency. */
+		@AuraEnabled public Decimal netPaid = 0;
+		/** amount at the current rate, in the corporate currency; equals netPaid without a rate. */
+		@AuraEnabled public Decimal value = 0;
+		@AuraEnabled public Decimal gain = 0;
+		@AuraEnabled public Decimal gainPercent;
+		/** Foreign units bought, opening balances included. */
+		@AuraEnabled public Decimal bought = 0;
+		@AuraEnabled public Decimal sold = 0;
+		/** Corporate currency paid per unit on buys and opening balances; null without either. */
+		@AuraEnabled public Decimal averageBuyRate;
+		/** Corporate currency per unit now (1 / ConversionRate); null without a rate. */
+		@AuraEnabled public Decimal currentRate;
+	}
+
 	public class ExpenseRow {
 		@AuraEnabled public Id id;
 		@AuraEnabled public String name;
@@ -173,7 +315,7 @@ public with sharing class ExpenseCockpitController {
 		cockpit.today = today;
 
 		List<Accounting_for_Expenses_and_Income__c> periods = [
-			SELECT Id, Name, Date_Period__c, Period_End__c, All_Income__c, Total_Expenses__c, Balance__c, CurrencyIsoCode
+			SELECT Id, Name, Date_Period__c, Period_End__c, All_Income__c, Total_Expenses__c, Balance__c, Net_Savings__c, Free_Balance__c, CurrencyIsoCode
 			FROM Accounting_for_Expenses_and_Income__c
 			WHERE Date_Period__c != NULL
 			ORDER BY Date_Period__c ASC, CreatedDate ASC, Id ASC
@@ -212,6 +354,8 @@ public with sharing class ExpenseCockpitController {
 
 		addAggregates(cockpit, previous, corporateToPeriod, styles);
 		addRecentExpenses(cockpit, rates, styles);
+		cockpit.savings = periodSavings(cockpit.period, cockpit.totals.netSavings, rates);
+		cockpit.piggyBank = piggyBank(rates);
 		return cockpit;
 	}
 
@@ -295,15 +439,24 @@ public with sharing class ExpenseCockpitController {
 		Totals totals = new Totals();
 		totals.spent = nvl(period.Total_Expenses__c);
 		totals.income = nvl(period.All_Income__c);
-		totals.remaining = totals.income - totals.spent;
-		totals.balance = period.Balance__c != null ? period.Balance__c : totals.remaining;
+		totals.netSavings = nvl(period.Net_Savings__c);
+		totals.balance = period.Balance__c != null ? period.Balance__c : totals.income - totals.spent;
+		totals.spendable = totals.income - totals.netSavings;
+		// Free_Balance__c is the same formula; computed here when the field is empty so the numbers always add up.
+		totals.freeBalance = period.Free_Balance__c != null ? period.Free_Balance__c : totals.spendable - totals.spent;
+		totals.remaining = totals.freeBalance;
 		totals.overspent = totals.remaining < 0;
 		if (totals.income > 0) {
 			totals.spentPercent = (totals.spent * 100 / totals.income).setScale(1, System.RoundingMode.HALF_UP);
+			totals.savedPercent = (totals.netSavings * 100 / totals.income).setScale(1, System.RoundingMode.HALF_UP);
+		}
+		if (totals.spendable > 0) {
+			totals.spentOfSpendablePercent = (totals.spent * 100 / totals.spendable).setScale(1, System.RoundingMode.HALF_UP);
 		}
 
 		if (info.state == STATE_CURRENT) {
-			totals.paceAmount = (totals.income * info.dayOfPeriod / info.totalDays).setScale(2, System.RoundingMode.HALF_UP);
+			Decimal paceBase = Math.max(totals.spendable, 0);
+			totals.paceAmount = (paceBase * info.dayOfPeriod / info.totalDays).setScale(2, System.RoundingMode.HALF_UP);
 			totals.paceDifference = totals.spent - totals.paceAmount;
 		}
 		if (info.state != STATE_PAST) {
@@ -504,6 +657,212 @@ public with sharing class ExpenseCockpitController {
 		}
 	}
 
+	/**
+	 * The period's savings: records, net foreign amount per currency and the goal progress. netSaved comes from the
+	 * roll-up (period currency); the foreign sums from the records themselves.
+	 */
+	private static PeriodSavings periodSavings(PeriodInfo info, Decimal netSaved, Map<String, Decimal> rates) {
+		PeriodSavings savings = new PeriodSavings();
+		savings.currencyIsoCode = info.currencyIsoCode;
+		savings.netSaved = nvl(netSaved);
+		Id periodId = info.id;
+
+		Map<String, ForeignAmount> foreignByCurrency = new Map<String, ForeignAmount>();
+		for (Saving__c saving : [
+			SELECT Id, Name, Type__c, Amount__c, CurrencyIsoCode, Foreign_Currency__c, Foreign_Amount__c, Foreign_Amount_Estimated__c, Rate__c, Date__c, Note__c
+			FROM Saving__c
+			WHERE Period__c = :periodId AND Type__c != :SAVING_OPENING
+			ORDER BY Date__c DESC NULLS LAST, CreatedDate DESC, Id DESC
+			LIMIT 2000
+		]) {
+			savings.count++;
+			Boolean isBuy = saving.Type__c != SAVING_SELL;
+			String fx = saving.Foreign_Currency__c;
+			if (fx != null && saving.Foreign_Amount__c != null) {
+				ForeignAmount foreign = foreignByCurrency.get(fx);
+				if (foreign == null) {
+					foreign = new ForeignAmount();
+					foreign.currencyCode = fx;
+					foreignByCurrency.put(fx, foreign);
+				}
+				foreign.amount += isBuy ? saving.Foreign_Amount__c : -saving.Foreign_Amount__c;
+				foreign.estimated = foreign.estimated || saving.Foreign_Amount_Estimated__c;
+			}
+			if (savings.items.size() < MAX_SAVING_ROWS) {
+				SavingRow row = new SavingRow();
+				row.id = saving.Id;
+				row.name = saving.Name;
+				row.type = isBuy ? SAVING_BUY : SAVING_SELL;
+				row.isBuy = isBuy;
+				row.amount = nvl(saving.Amount__c);
+				row.currencyIsoCode = (String) saving.get('CurrencyIsoCode');
+				row.foreignCurrency = fx;
+				row.foreignAmount = saving.Foreign_Amount__c;
+				row.estimated = saving.Foreign_Amount_Estimated__c;
+				row.rate = saving.Rate__c;
+				row.savingDate = saving.Date__c;
+				row.note = String.isBlank(saving.Note__c) ? null : saving.Note__c.trim();
+				savings.items.add(row);
+			}
+		}
+		savings.hasSavings = savings.count > 0;
+
+		for (ForeignAmount foreign : foreignByCurrency.values()) {
+			if (foreign.amount != 0) {
+				savings.foreign.add(foreign);
+				savings.anyEstimated = savings.anyEstimated || foreign.estimated;
+			}
+		}
+		sortForeignDesc(savings.foreign, rates);
+		savings.goal = goal(savings.foreign, rates);
+		return savings;
+	}
+
+	/** Goal band and the period's progress in the goal currency; null without a usable goal record. */
+	@TestVisible
+	private static SavingsGoal goal(List<ForeignAmount> foreignAmounts, Map<String, Decimal> rates) {
+		Savings_Goal__mdt record = goalDisabled ? null : (goalOverride != null ? goalOverride : Savings_Goal__mdt.getInstance(GOAL_RECORD));
+		if (record == null || (record.Min_Amount__c == null && record.Max_Amount__c == null)) {
+			return null;
+		}
+		SavingsGoal goal = new SavingsGoal();
+		goal.currencyCode = String.isBlank(record.Currency__c) ? 'EUR' : record.Currency__c.trim().toUpperCase();
+		goal.minAmount = record.Min_Amount__c != null ? record.Min_Amount__c : 0;
+		goal.maxAmount = record.Max_Amount__c != null && record.Max_Amount__c >= goal.minAmount ? record.Max_Amount__c : goal.minAmount;
+
+		Decimal progress = 0;
+		for (ForeignAmount foreign : foreignAmounts) {
+			if (foreign.currencyCode == goal.currencyCode) {
+				progress += foreign.amount;
+			} else {
+				progress += convert(foreign.amount, foreign.currencyCode, goal.currencyCode, rates);
+				goal.progressApproximate = true;
+			}
+			goal.progressApproximate = goal.progressApproximate || foreign.estimated;
+		}
+		goal.progress = progress.setScale(2, System.RoundingMode.HALF_UP);
+		if (goal.progress < goal.minAmount) {
+			goal.status = GOAL_BELOW;
+			goal.toMinimum = goal.minAmount - goal.progress;
+		} else if (goal.progress <= goal.maxAmount) {
+			goal.status = GOAL_WITHIN;
+		} else {
+			goal.status = GOAL_ABOVE;
+		}
+		if (goal.minAmount > 0) {
+			goal.percentOfMinimum = (goal.progress * 100 / goal.minAmount).setScale(0, System.RoundingMode.HALF_UP).intValue();
+		}
+		return goal;
+	}
+
+	/**
+	 * All savings ever from one aggregate. SUM(Amount__c) with GROUP BY comes back in the corporate currency (see
+	 * PeriodSummaryService), so netPaid, value and gain are corporate-currency amounts.
+	 */
+	private static PiggyBank piggyBank(Map<String, Decimal> rates) {
+		PiggyBank piggy = new PiggyBank();
+		piggy.currencyIsoCode = corporateIso();
+		Map<String, Holding> byCurrency = new Map<String, Holding>();
+		Map<String, Decimal> paidOnBuys = new Map<String, Decimal>();
+		for (AggregateResult row : [
+			SELECT Type__c savingType, Foreign_Currency__c fx, Foreign_Amount_Estimated__c estimated, SUM(Amount__c) paid, SUM(Foreign_Amount__c) foreign, COUNT(Id) records
+			FROM Saving__c
+			GROUP BY Type__c, Foreign_Currency__c, Foreign_Amount_Estimated__c
+		]) {
+			String fx = (String) row.get('fx');
+			if (fx == null) {
+				continue;
+			}
+			piggy.hasHoldings = true;
+			Holding holding = byCurrency.get(fx);
+			if (holding == null) {
+				holding = new Holding();
+				holding.currencyCode = fx;
+				byCurrency.put(fx, holding);
+				paidOnBuys.put(fx, 0);
+			}
+			Decimal paid = nvl((Decimal) row.get('paid'));
+			Decimal foreign = nvl((Decimal) row.get('foreign'));
+			// Buy and Opening both add to the holding and its cost basis (Opening: Amount__c = HUF cost basis).
+			if ((String) row.get('savingType') == SAVING_SELL) {
+				holding.sold += foreign;
+				holding.netPaid -= paid;
+			} else {
+				holding.bought += foreign;
+				holding.netPaid += paid;
+				paidOnBuys.put(fx, paidOnBuys.get(fx) + paid);
+			}
+			holding.estimated = holding.estimated || (Boolean) row.get('estimated') == true;
+		}
+
+		for (Holding holding : byCurrency.values()) {
+			holding.amount = holding.bought - holding.sold;
+			Decimal fxRate = rates.get(holding.currencyCode);
+			Decimal corporateRate = rates.get(piggy.currencyIsoCode);
+			if (fxRate != null && fxRate != 0) {
+				Decimal corporatePerUnit = (corporateRate != null ? corporateRate : 1) / fxRate;
+				holding.currentRate = corporatePerUnit.setScale(4, System.RoundingMode.HALF_UP);
+				holding.value = (holding.amount * corporatePerUnit).setScale(2, System.RoundingMode.HALF_UP);
+			} else {
+				holding.value = holding.netPaid;
+			}
+			holding.gain = holding.value - holding.netPaid;
+			holding.gainPercent = percentOf(holding.gain, holding.netPaid);
+			if (holding.bought > 0) {
+				holding.averageBuyRate = (paidOnBuys.get(holding.currencyCode) / holding.bought).setScale(4, System.RoundingMode.HALF_UP);
+			}
+			piggy.netPaid += holding.netPaid;
+			piggy.value += holding.value;
+			piggy.anyEstimated = piggy.anyEstimated || holding.estimated;
+			piggy.holdings.add(holding);
+		}
+		piggy.gain = piggy.value - piggy.netPaid;
+		piggy.gainPercent = percentOf(piggy.gain, piggy.netPaid);
+		sortHoldingsDesc(piggy.holdings);
+		return piggy;
+	}
+
+	private static Decimal percentOf(Decimal part, Decimal whole) {
+		if (whole == null || whole <= 0 || part == null) {
+			return null;
+		}
+		return (part * 100 / whole).setScale(1, System.RoundingMode.HALF_UP);
+	}
+
+	private static void sortForeignDesc(List<ForeignAmount> rows, Map<String, Decimal> rates) {
+		// Insertion sort by value in the corporate currency: two or three currencies at most.
+		for (Integer i = 1; i < rows.size(); i++) {
+			ForeignAmount current = rows[i];
+			Integer j = i - 1;
+			while (j >= 0 && corporateValue(rows[j], rates) < corporateValue(current, rates)) {
+				rows[j + 1] = rows[j];
+				j--;
+			}
+			rows[j + 1] = current;
+		}
+	}
+
+	private static Decimal corporateValue(ForeignAmount row, Map<String, Decimal> rates) {
+		return row.amount / rate(rates, row.currencyCode);
+	}
+
+	private static void sortHoldingsDesc(List<Holding> rows) {
+		for (Integer i = 1; i < rows.size(); i++) {
+			Holding current = rows[i];
+			Integer j = i - 1;
+			while (j >= 0 && (rows[j].value < current.value || (rows[j].value == current.value && rows[j].currencyCode > current.currencyCode))) {
+				rows[j + 1] = rows[j];
+				j--;
+			}
+			rows[j + 1] = current;
+		}
+	}
+
+	/** The corporate currency (CurrencyType.IsCorporate), read by conversionRates(). */
+	private static String corporateIso() {
+		return corporateIsoCode != null ? corporateIsoCode : UserInfo.getDefaultCurrency();
+	}
+
 	private static CategoryRow newCategoryRow(String category, Map<String, CategoryStyleService.CategoryStyle> styles) {
 		CategoryRow row = new CategoryRow();
 		row.value = category;
@@ -551,8 +910,14 @@ public with sharing class ExpenseCockpitController {
 	/** Static rates by ISO code, relative to the corporate currency (corporate = 1). */
 	private static Map<String, Decimal> conversionRates() {
 		Map<String, Decimal> rates = new Map<String, Decimal>();
-		for (CurrencyType ct : [SELECT IsoCode, ConversionRate FROM CurrencyType]) {
+		for (CurrencyType ct : [SELECT IsoCode, ConversionRate, IsCorporate FROM CurrencyType]) {
 			rates.put(ct.IsoCode, ct.ConversionRate);
+			if (ct.IsCorporate) {
+				corporateIsoCode = ct.IsoCode;
+			}
+		}
+		if (ratesOverride != null) {
+			rates.putAll(ratesOverride);
 		}
 		return rates;
 	}

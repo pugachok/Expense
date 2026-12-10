@@ -51,6 +51,39 @@ private class ExpenseCockpitControllerTest {
 		);
 	}
 
+	private static Saving__c newSaving(Id periodId, String type, Decimal amount, String fx, Decimal foreignAmount, Date savingDate, String note) {
+		return new Saving__c(
+			Period__c = periodId,
+			Type__c = type,
+			Amount__c = amount,
+			Foreign_Currency__c = fx,
+			Foreign_Amount__c = foreignAmount,
+			Date__c = savingDate,
+			Note__c = note,
+			CurrencyIsoCode = ISO
+		);
+	}
+
+	/**
+	 * Savings fixture. Rates: 400 per EUR, 320 per USD.
+	 * - November: buy 200 EUR for 76 000.
+	 * - December: buy 100 EUR for 40 000, buy 50 USD for 16 000, sell 20 EUR for 8 400 -> net 47 600.
+	 */
+	private static void insertSavings() {
+		TriggerHandler.enabledOverride = true;
+		insert new List<Saving__c>{
+			newSaving(periodId('November 2026'), 'Buy', 76000, 'EUR', 200, Date.newInstance(2026, 11, 1), null),
+			newSaving(periodId('December 2026'), 'Buy', 40000, 'EUR', 100, Date.newInstance(2026, 11, 28), 'Payday'),
+			newSaving(periodId('December 2026'), 'Buy', 16000, 'USD', 50, Date.newInstance(2026, 12, 2), null),
+			newSaving(periodId('December 2026'), 'Sell', 8400, 'EUR', 20, Date.newInstance(2026, 12, 5), 'Holiday')
+		};
+	}
+
+	private static void useTestRatesAndGoal() {
+		ExpenseCockpitController.ratesOverride = new Map<String, Decimal>{ ISO => 1, 'EUR' => 0.0025, 'USD' => 0.003125 };
+		ExpenseCockpitController.goalOverride = new Savings_Goal__mdt(Min_Amount__c = 500, Max_Amount__c = 1000, Currency__c = 'EUR');
+	}
+
 	private static Id periodId(String name) {
 		return [SELECT Id FROM Accounting_for_Expenses_and_Income__c WHERE Name = :name].Id;
 	}
@@ -94,6 +127,239 @@ private class ExpenseCockpitControllerTest {
 		Assert.areEqual(134482.76, t.paceAmount, 'Even pace: 300 000 * 13 / 29');
 		Assert.areEqual(252000 - 134482.76, t.paceDifference, 'Ahead of pace');
 		Assert.areEqual(2823.53, t.dailyAllowance, '48 000 / 17 days');
+	}
+
+	@IsTest
+	static void totalsWithoutSavingsKeepIncomeBasis() {
+		ExpenseCockpitController.Totals t = cockpit(null).totals;
+
+		Assert.areEqual(0, t.netSavings, 'Nothing saved');
+		Assert.areEqual(48000, t.freeBalance, 'Free balance = balance without savings');
+		Assert.areEqual(300000, t.spendable, 'Spendable = income');
+		Assert.areEqual(0.0, t.savedPercent, 'Saved share');
+		Assert.areEqual(84.0, t.spentOfSpendablePercent, 'Same as share of income');
+	}
+
+	@IsTest
+	static void savingsReduceFreeBalancePaceAndAllowance() {
+		insertSavings();
+		useTestRatesAndGoal();
+
+		ExpenseCockpitController.Totals t = cockpit(null).totals;
+
+		Assert.areEqual(47600, t.netSavings, '40 000 + 16 000 - 8 400: the sell reduces it');
+		Assert.areEqual(400, t.freeBalance, '300 000 - 252 000 - 47 600');
+		Assert.areEqual(400, t.remaining, 'Remaining = free balance');
+		Assert.areEqual(48000, t.balance, 'Balance still income - spent');
+		Assert.areEqual(252400, t.spendable, 'Income - net savings');
+		Assert.isFalse(t.overspent, 'Not overspent');
+		Assert.areEqual(15.9, t.savedPercent, '47 600 / 300 000');
+		Assert.areEqual(84.0, t.spentPercent, 'Spent share of income unchanged');
+		Assert.areEqual(99.8, t.spentOfSpendablePercent, '252 000 / 252 400');
+		Assert.areEqual(113144.83, t.paceAmount, 'Even pace of the spendable money: 252 400 * 13 / 29');
+		Assert.areEqual(252000 - 113144.83, t.paceDifference, 'Ahead of pace');
+		Assert.areEqual(23.53, t.dailyAllowance, '400 / 17 days');
+	}
+
+	@IsTest
+	static void savingsPushIntoOverspent() {
+		TriggerHandler.enabledOverride = true;
+		insert newSaving(periodId('December 2026'), 'Buy', 60000, 'EUR', 150, Date.newInstance(2026, 11, 27), null);
+
+		ExpenseCockpitController.Totals t = cockpit(null).totals;
+
+		Assert.areEqual(-12000, t.freeBalance, '300 000 - 252 000 - 60 000');
+		Assert.isTrue(t.overspent, 'Spent more than the spendable money');
+		Assert.areEqual(0, t.dailyAllowance, 'No allowance');
+		Assert.areEqual(48000, t.balance, 'Balance ignores savings');
+	}
+
+	@IsTest
+	static void periodSavingsBlock() {
+		insertSavings();
+		useTestRatesAndGoal();
+
+		ExpenseCockpitController.PeriodSavings s = cockpit(null).savings;
+
+		Assert.isTrue(s.hasSavings, 'Has savings');
+		Assert.areEqual(3, s.count, 'Three records');
+		Assert.areEqual(47600, s.netSaved, 'Net saved = roll-up');
+		Assert.areEqual(ISO, s.currencyIsoCode, 'Period currency');
+		Assert.areEqual(2, s.foreign.size(), 'Two currencies');
+		Assert.areEqual('EUR', s.foreign[0].currencyCode, 'Largest value first: 80 EUR = 32 000');
+		Assert.areEqual(80, s.foreign[0].amount, '100 bought - 20 sold');
+		Assert.areEqual('USD', s.foreign[1].currencyCode, 'USD second');
+		Assert.areEqual(50, s.foreign[1].amount, 'USD');
+		Assert.isFalse(s.anyEstimated, 'All entered');
+
+		Assert.areEqual(3, s.items.size(), 'All rows');
+		ExpenseCockpitController.SavingRow sell = s.items[0];
+		Assert.areEqual(Date.newInstance(2026, 12, 5), sell.savingDate, 'Newest first');
+		Assert.areEqual('Sell', sell.type, 'Type');
+		Assert.isFalse(sell.isBuy, 'Sell');
+		Assert.areEqual(8400, sell.amount, 'HUF side');
+		Assert.areEqual(ISO, sell.currencyIsoCode, 'Record currency');
+		Assert.areEqual('EUR', sell.foreignCurrency, 'Foreign currency');
+		Assert.areEqual(20, sell.foreignAmount, 'Foreign amount');
+		Assert.areEqual(420, sell.rate, '8 400 / 20');
+		Assert.areEqual('Holiday', sell.note, 'Note');
+		Assert.isFalse(sell.estimated, 'Entered');
+		Assert.isNotNull(sell.name, 'Name');
+		Assert.isTrue(s.items[2].isBuy, 'Oldest is the payday buy');
+
+		ExpenseCockpitController.SavingsGoal goal = s.goal;
+		Assert.areEqual(500, goal.minAmount, 'Min');
+		Assert.areEqual(1000, goal.maxAmount, 'Max');
+		Assert.areEqual('EUR', goal.currencyCode, 'Goal currency');
+		Assert.areEqual(120, goal.progress, '80 EUR + 50 USD (= 40 EUR at 320 vs 400)');
+		Assert.isTrue(goal.progressApproximate, 'USD converted');
+		Assert.areEqual(ExpenseCockpitController.GOAL_BELOW, goal.status, 'Below the minimum');
+		Assert.areEqual(380, goal.toMinimum, '500 - 120');
+		Assert.areEqual(24, goal.percentOfMinimum, '120 / 500');
+
+		ExpenseCockpitController.PeriodSavings november = cockpit(periodId('November 2026')).savings;
+		Assert.areEqual(1, november.count, 'November savings only');
+		Assert.areEqual(200, november.foreign[0].amount, '200 EUR');
+		Assert.isFalse(november.goal.progressApproximate, 'Same currency: exact');
+	}
+
+	@IsTest
+	static void goalStatuses() {
+		ExpenseCockpitController.goalOverride = new Savings_Goal__mdt(Min_Amount__c = 500, Max_Amount__c = 1000, Currency__c = 'eur');
+		Map<String, Decimal> rates = new Map<String, Decimal>{ ISO => 1, 'EUR' => 0.0025, 'USD' => 0.003125 };
+
+		ExpenseCockpitController.ForeignAmount eur = new ExpenseCockpitController.ForeignAmount();
+		eur.currencyCode = 'EUR';
+		eur.amount = 700;
+		ExpenseCockpitController.SavingsGoal within = ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>{ eur }, rates);
+		Assert.areEqual('EUR', within.currencyCode, 'Currency normalised');
+		Assert.areEqual(ExpenseCockpitController.GOAL_WITHIN, within.status, 'Within the band');
+		Assert.areEqual(0, within.toMinimum, 'Nothing missing');
+		Assert.isFalse(within.progressApproximate, 'Exact');
+
+		eur.amount = 1200;
+		eur.estimated = true;
+		ExpenseCockpitController.SavingsGoal above = ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>{ eur }, rates);
+		Assert.areEqual(ExpenseCockpitController.GOAL_ABOVE, above.status, 'Above the band');
+		Assert.isTrue(above.progressApproximate, 'Estimated amount');
+
+		ExpenseCockpitController.SavingsGoal empty = ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>(), rates);
+		Assert.areEqual(0, empty.progress, 'Nothing saved');
+		Assert.areEqual(ExpenseCockpitController.GOAL_BELOW, empty.status, 'Below');
+		Assert.areEqual(0, empty.percentOfMinimum, '0%');
+
+		ExpenseCockpitController.goalOverride = new Savings_Goal__mdt(Min_Amount__c = 500, Max_Amount__c = 100, Currency__c = null);
+		ExpenseCockpitController.SavingsGoal odd = ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>(), rates);
+		Assert.areEqual('EUR', odd.currencyCode, 'Default goal currency');
+		Assert.areEqual(500, odd.maxAmount, 'Max never below min');
+
+		ExpenseCockpitController.goalOverride = new Savings_Goal__mdt();
+		Assert.isNull(ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>(), rates), 'No amounts: no goal');
+
+		ExpenseCockpitController.goalOverride = null;
+		ExpenseCockpitController.goalDisabled = true;
+		Assert.isNull(ExpenseCockpitController.goal(new List<ExpenseCockpitController.ForeignAmount>(), rates), 'No goal record');
+	}
+
+	@IsTest
+	static void piggyBankHoldingsValueAndGain() {
+		insertSavings();
+		useTestRatesAndGoal();
+
+		ExpenseCockpitController.PiggyBank p = cockpit(periodId('October 2026')).piggyBank;
+
+		Assert.isTrue(p.hasHoldings, 'All time, whatever the period');
+		Assert.isNotNull(p.currencyIsoCode, 'Corporate currency');
+		Assert.areEqual(2, p.holdings.size(), 'EUR and USD');
+
+		ExpenseCockpitController.Holding eur = p.holdings[0];
+		Assert.areEqual('EUR', eur.currencyCode, 'Largest value first');
+		Assert.areEqual(300, eur.bought, '200 + 100');
+		Assert.areEqual(20, eur.sold, 'Sold');
+		Assert.areEqual(280, eur.amount, 'Held');
+		Assert.areEqual(107600, eur.netPaid, '76 000 + 40 000 - 8 400');
+		Assert.areEqual(400, eur.currentRate, '1 / 0.0025');
+		Assert.areEqual(112000, eur.value, '280 * 400');
+		Assert.areEqual(4400, eur.gain, 'Value - net paid');
+		Assert.areEqual(4.1, eur.gainPercent, '4 400 / 107 600');
+		Assert.areEqual(386.6667, eur.averageBuyRate, '116 000 / 300 on buys only');
+		Assert.isFalse(eur.estimated, 'Entered');
+
+		ExpenseCockpitController.Holding usd = p.holdings[1];
+		Assert.areEqual(50, usd.amount, 'USD held');
+		Assert.areEqual(16000, usd.value, '50 * 320');
+		Assert.areEqual(0, usd.gain, 'Bought at today\'s rate');
+		Assert.areEqual(320, usd.averageBuyRate, 'Average');
+
+		Assert.areEqual(123600, p.netPaid, 'Net paid');
+		Assert.areEqual(128000, p.value, 'Value now');
+		Assert.areEqual(4400, p.gain, 'Gain');
+		Assert.areEqual(3.6, p.gainPercent, '4 400 / 123 600');
+		Assert.isFalse(p.anyEstimated, 'Nothing estimated');
+	}
+
+	@IsTest
+	static void openingBalanceCountsOnlyInThePiggyBank() {
+		insertSavings();
+		useTestRatesAndGoal();
+		insert newSaving(periodId('October 2026'), 'Opening', 30000, 'USD', 100, Date.newInstance(2026, 10, 1), 'Before tracking');
+
+		ExpenseCockpitController.Cockpit october = cockpit(periodId('October 2026'));
+
+		Assert.areEqual(0, october.totals.netSavings, 'Opening is not saved this period');
+		Assert.areEqual(250000, october.totals.freeBalance, '350 000 - 100 000, savings untouched');
+		Assert.isFalse(october.savings.hasSavings, 'Opening rows are left out of the period block');
+		Assert.isTrue(october.savings.items.isEmpty(), 'No rows');
+		Assert.areEqual(0, october.savings.goal.progress, 'No goal progress');
+
+		ExpenseCockpitController.Holding usd;
+		for (ExpenseCockpitController.Holding h : october.piggyBank.holdings) {
+			if (h.currencyCode == 'USD') {
+				usd = h;
+			}
+		}
+		Assert.areEqual(150, usd.amount, '50 bought + 100 opening');
+		Assert.areEqual(150, usd.bought, 'Opening counts as bought');
+		Assert.areEqual(46000, usd.netPaid, '16 000 + 30 000 cost basis');
+		Assert.areEqual(306.6667, usd.averageBuyRate, '46 000 / 150');
+		Assert.areEqual(48000, usd.value, '150 * 320');
+		Assert.areEqual(2000, usd.gain, 'Gain over the cost basis');
+		Assert.areEqual(153600, october.piggyBank.netPaid, '123 600 + 30 000 opening cost basis');
+		Assert.areEqual(160000, october.piggyBank.value, 'EUR 112 000 + USD 48 000');
+		Assert.areEqual(6400, october.piggyBank.gain, '160 000 - 153 600');
+	}
+
+	@IsTest
+	static void hufSideEstimatedFromCurrencyAmount() {
+		TriggerHandler.enabledOverride = true;
+		insert newSaving(periodId('December 2026'), 'Buy', null, 'EUR', 100, Date.newInstance(2026, 11, 28), null);
+		Saving__c saved = [SELECT Amount__c, HUF_Amount_Estimated__c FROM Saving__c LIMIT 1];
+		ExpenseCockpitController.goalOverride = new Savings_Goal__mdt(Min_Amount__c = 500, Max_Amount__c = 1000, Currency__c = 'EUR');
+
+		ExpenseCockpitController.Cockpit c = cockpit(null);
+
+		Assert.areEqual(100, c.piggyBank.holdings[0].amount, 'Currency amount held as entered');
+		Assert.isFalse(c.savings.anyEstimated, 'Currency amounts are entered, never estimated');
+		if (saved.HUF_Amount_Estimated__c) {
+			Assert.isTrue(saved.Amount__c > 0, 'HUF side estimated from rates');
+			Assert.isTrue(c.totals.netSavings > 0, 'Estimated HUF counts as saved');
+		}
+	}
+
+	@IsTest
+	static void noSavings() {
+		useTestRatesAndGoal();
+		ExpenseCockpitController.Cockpit c = cockpit(null);
+
+		Assert.isFalse(c.savings.hasSavings, 'No savings');
+		Assert.areEqual(0, c.savings.netSaved, 'Nothing saved');
+		Assert.isTrue(c.savings.items.isEmpty(), 'No rows');
+		Assert.isTrue(c.savings.foreign.isEmpty(), 'No foreign amounts');
+		Assert.areEqual(0, c.savings.goal.progress, 'Goal still shown, at zero');
+		Assert.isFalse(c.piggyBank.hasHoldings, 'Empty piggy bank');
+		Assert.isTrue(c.piggyBank.holdings.isEmpty(), 'No holdings');
+		Assert.areEqual(0, c.piggyBank.value, 'Nothing held');
+		Assert.isNull(c.piggyBank.gainPercent, 'No gain %');
 	}
 
 	@IsTest

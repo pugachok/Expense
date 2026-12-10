@@ -15,14 +15,19 @@ function easeOutCubic(t) {
 }
 
 /**
- * Animated progress ring (SVG). The fill sweeps from 0 to `percent` on first render and moves smoothly on changes.
- * An optional tick marks `pacePercent` (where the fill should be on an even pace).
+ * Animated progress ring (SVG) in three parts: spent (`percent`, clockwise from the top, tone colour), saved
+ * (`savedPercent`, a calm sky arc reserved at the end of the ring, counter-clockwise from the top) and free (the
+ * track between them). Both arcs sweep in on first render and move smoothly on changes; spent is drawn over saved
+ * when it runs into it (overspent).
+ * An optional tick marks `pacePercent` (where the spent fill should be on an even pace).
  * Centre text (caption, amount that counts up, sub line) is drawn inside the SVG, so it stays centred and scales
  * with the ring in every browser, including the Salesforce mobile app.
  */
 export default class ExpenseCockpitRing extends LightningElement {
     /** 0..100+ ; anything above 100 draws a full ring. */
     @api percent = 0;
+    /** Saved share of the ring, 0..100; 0 hides the saved arc. */
+    @api savedPercent = 0;
     /** null/undefined hides the pace tick. */
     @api pacePercent;
     /** 'ok', 'warn' or 'over'. */
@@ -35,6 +40,7 @@ export default class ExpenseCockpitRing extends LightningElement {
     @api currencyCode;
 
     shownPercent = 0;
+    shownSaved = 0;
     shownAmount = 0;
     _amount = 0;
     _started = false;
@@ -115,12 +121,12 @@ export default class ExpenseCockpitRing extends LightningElement {
 
     renderedCallback() {
         if (this._started) {
-            this.shownPercent = this.clampedPercent;
+            this.showTargets();
             return;
         }
         this._started = true;
         if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
-            this.shownPercent = this.clampedPercent;
+            this.showTargets();
             return;
         }
         // Two frames: the browser must paint the empty ring before the transition can run.
@@ -128,9 +134,37 @@ export default class ExpenseCockpitRing extends LightningElement {
         requestAnimationFrame(() => {
             // eslint-disable-next-line @lwc/lwc/no-async-operation
             requestAnimationFrame(() => {
-                this.shownPercent = this.clampedPercent;
+                this.showTargets();
             });
         });
+    }
+
+    showTargets() {
+        // Only assign on change: assigning the same value is a no-op, a different one re-renders once.
+        if (this.shownPercent !== this.clampedPercent) {
+            this.shownPercent = this.clampedPercent;
+        }
+        if (this.shownSaved !== this.clampedSaved) {
+            this.shownSaved = this.clampedSaved;
+        }
+    }
+
+    get clampedSaved() {
+        const p = Number(this.savedPercent) || 0;
+        return Math.max(0, Math.min(100, p));
+    }
+
+    get savedDashOffset() {
+        return (CIRCUMFERENCE * (1 - this.shownSaved / 100)).toFixed(2);
+    }
+
+    // Rotate so the arc starts at the top, then mirror around the vertical axis so it runs counter-clockwise.
+    get mirrorRotate() {
+        return `translate(${SIZE} 0) scale(-1 1) rotate(-90 ${SIZE / 2} ${SIZE / 2})`;
+    }
+
+    get savedClass() {
+        return `saved${this.shownSaved <= 0 ? ' is-empty' : ''}`;
     }
 
     get clampedPercent() {

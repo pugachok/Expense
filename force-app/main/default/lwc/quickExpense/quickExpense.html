@@ -1,6 +1,28 @@
 <template>
     <div class="shell">
         <div class="qe" onkeyup={handleKeyUp} onclick={handleRootClick}>
+            <!-- Mode -->
+            <div class="segmented mode-toggle" role="group" aria-label="What to record">
+                <button
+                    type="button"
+                    class={expenseModeClass}
+                    data-mode="expense"
+                    aria-pressed={expenseModePressed}
+                    onclick={handleModeChange}
+                >
+                    Expense
+                </button>
+                <button
+                    type="button"
+                    class={savingModeClass}
+                    data-mode="saving"
+                    aria-pressed={savingModePressed}
+                    onclick={handleModeChange}
+                >
+                    Saving
+                </button>
+            </div>
+
             <!-- Period summary -->
             <template lwc:if={loaded}>
                 <section class="xp-card xp-hero period-card" aria-label="Current period">
@@ -24,12 +46,12 @@
                     <template lwc:if={currentPeriod}>
                         <div class="stats">
                             <div class="stat">
-                                <span class="stat-label">Spent</span>
-                                <span class="xp-amount stat-value">{spentText}</span>
+                                <span class="stat-label">Free until payday</span>
+                                <span class={freeClass}>{freeText}</span>
                             </div>
                             <div class="stat stat_right">
-                                <span class="stat-label">Balance</span>
-                                <span class={balanceClass}>{balanceText}</span>
+                                <span class="stat-label">Income</span>
+                                <span class="xp-amount stat-value stat-value_small">{incomeText}</span>
                             </div>
                         </div>
 
@@ -40,10 +62,28 @@
                                 aria-label={progressLabel}
                                 aria-valuemin="0"
                                 aria-valuemax="100"
+                                aria-valuenow={progressValue}
                             >
                                 <div class={progressClass} style={progressStyle}></div>
+                                <template lwc:if={hasSaved}>
+                                    <div class="progress-fill progress-fill_saved" style={savedProgressStyle}></div>
+                                </template>
                             </div>
                         </template>
+                        <div class="legend">
+                            <span class="legend-item">
+                                <span class={spentDotClass} aria-hidden="true"></span>
+                                <span>Spent</span>
+                                <span class="xp-amount legend-value">{spentText}</span>
+                            </span>
+                            <template lwc:if={hasSaved}>
+                                <span class="legend-item">
+                                    <span class="legend-dot legend-dot_saved" aria-hidden="true"></span>
+                                    <span>Saved</span>
+                                    <span class="xp-amount legend-value">{savedText}</span>
+                                </span>
+                            </template>
+                        </div>
 
                         <template lwc:if={hasComparison}>
                             <div class="comparison">
@@ -154,108 +194,219 @@
                 </section>
             </template>
 
-            <!-- Amount hero -->
-            <section class="amount-hero" aria-label="Amount">
-                <label class="amount-label" for="amount">Amount</label>
-                <div class={amountWrapClass}>
-                    <input
-                        id="amount"
-                        class={amountInputClass}
-                        style={amountStyle}
-                        type="text"
-                        inputmode="decimal"
-                        enterkeyhint="done"
-                        autocomplete="off"
-                        placeholder="0"
-                        value={amountDisplay}
-                        aria-invalid={amountInvalid}
-                        aria-describedby="amount-error"
-                        oninput={handleAmountInput}
-                    />
-                    <button
-                        type="button"
-                        class="currency-chip"
-                        aria-haspopup="true"
-                        aria-expanded={currencyExpanded}
-                        aria-label="Currency"
-                        onclick={handleCurrencyToggle}
-                    >
-                        {currencyIsoCode}<span class="chevron" aria-hidden="true">▾</span>
-                    </button>
-                </div>
-                <template lwc:if={showCurrencyPicker}>
-                    <div class="currency-popover" role="group" aria-label="Choose currency">
-                        <template for:each={currencyOptions} for:item="option">
-                            <button
-                                key={option.value}
-                                type="button"
-                                class={option.className}
-                                data-value={option.value}
-                                aria-pressed={option.pressed}
-                                onclick={handleCurrencySelect}
-                            >
-                                {option.label}
-                            </button>
+            <template lwc:if={isExpenseMode}>
+                <!-- Amount hero -->
+                <section class="amount-hero" aria-label="Amount">
+                    <label class="amount-label" for="amount">Amount</label>
+                    <div class={amountWrapClass}>
+                        <input
+                            id="amount"
+                            class={amountInputClass}
+                            style={amountStyle}
+                            type="text"
+                            inputmode="decimal"
+                            enterkeyhint="done"
+                            autocomplete="off"
+                            placeholder="0"
+                            value={amountDisplay}
+                            aria-invalid={amountInvalid}
+                            aria-describedby="amount-error"
+                            oninput={handleAmountInput}
+                        />
+                        <button
+                            type="button"
+                            class="currency-chip"
+                            aria-haspopup="true"
+                            aria-expanded={currencyExpanded}
+                            aria-label="Currency"
+                            onclick={handleCurrencyToggle}
+                        >
+                            {currencyIsoCode}<span class="chevron" aria-hidden="true">▾</span>
+                        </button>
+                    </div>
+                    <template lwc:if={showCurrencyPicker}>
+                        <div class="currency-popover" role="group" aria-label="Choose currency">
+                            <template for:each={currencyOptions} for:item="option">
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    class={option.className}
+                                    data-value={option.value}
+                                    aria-pressed={option.pressed}
+                                    onclick={handleCurrencySelect}
+                                >
+                                    {option.label}
+                                </button>
+                            </template>
+                        </div>
+                    </template>
+                    <div id="amount-error" class="amount-error" aria-live="polite">{amountError}</div>
+                </section>
+
+                <!-- Quick picks -->
+                <template lwc:if={hasQuickPicks}>
+                    <section class="picks-section" aria-label="Frequent expenses">
+                        <div class="section-label">Frequent</div>
+                        <div class="picks">
+                            <template for:each={quickPickChips} for:item="pick">
+                                <button
+                                    key={pick.key}
+                                    type="button"
+                                    class={pick.className}
+                                    style={pick.style}
+                                    data-key={pick.key}
+                                    aria-label={pick.ariaLabel}
+                                    aria-pressed={pick.pressed}
+                                    onclick={handleQuickPick}
+                                >
+                                    <span class="pick-icon" aria-hidden="true">{pick.icon}</span>
+                                    <span class="pick-text">{pick.description}</span>
+                                    <span class="pick-amount xp-amount">{pick.lastAmountText}</span>
+                                </button>
+                            </template>
+                        </div>
+                    </section>
+                </template>
+
+                <!-- Categories -->
+                <section class="xp-card form-card">
+                    <div class="card-head">
+                        <span class="xp-card-title card-title" id="category-label">Category</span>
+                        <template lwc:if={categoryError}>
+                            <span class="field-error" role="alert">{categoryError}</span>
                         </template>
                     </div>
-                </template>
-                <div id="amount-error" class="amount-error" aria-live="polite">{amountError}</div>
-            </section>
-
-            <!-- Quick picks -->
-            <template lwc:if={hasQuickPicks}>
-                <section class="picks-section" aria-label="Frequent expenses">
-                    <div class="section-label">Frequent</div>
-                    <div class="picks">
-                        <template for:each={quickPickChips} for:item="pick">
+                    <div class="tiles" role="radiogroup" aria-labelledby="category-label">
+                        <template for:each={categoryTiles} for:item="tile">
                             <button
-                                key={pick.key}
+                                key={tile.value}
                                 type="button"
-                                class={pick.className}
-                                style={pick.style}
-                                data-key={pick.key}
-                                aria-label={pick.ariaLabel}
-                                aria-pressed={pick.pressed}
-                                onclick={handleQuickPick}
+                                role="radio"
+                                class={tile.className}
+                                style={tile.style}
+                                data-value={tile.value}
+                                aria-checked={tile.checked}
+                                title={tile.label}
+                                tabindex={tile.tabIndex}
+                                onclick={handleTileClick}
+                                onkeydown={handleTileKeyDown}
                             >
-                                <span class="pick-icon" aria-hidden="true">{pick.icon}</span>
-                                <span class="pick-text">{pick.description}</span>
-                                <span class="pick-amount xp-amount">{pick.lastAmountText}</span>
+                                <span class="xp-icon-bubble tile-bubble" aria-hidden="true">{tile.icon}</span>
+                                <span class="tile-label">{tile.label}</span>
                             </button>
                         </template>
                     </div>
                 </section>
             </template>
+            <template lwc:else>
+                <!-- Buy / Sell -->
+                <div class="segmented type-toggle" role="group" aria-label="Buy or sell currency">
+                    <button
+                        type="button"
+                        class={buyClass}
+                        data-value="Buy"
+                        aria-pressed={buyPressed}
+                        onclick={handleSavingType}
+                    >
+                        Buy
+                    </button>
+                    <button
+                        type="button"
+                        class={sellClass}
+                        data-value="Sell"
+                        aria-pressed={sellPressed}
+                        onclick={handleSavingType}
+                    >
+                        Sell
+                    </button>
+                </div>
 
-            <!-- Categories -->
-            <section class="xp-card form-card">
-                <div class="card-head">
-                    <span class="xp-card-title card-title" id="category-label">Category</span>
-                    <template lwc:if={categoryError}>
-                        <span class="field-error" role="alert">{categoryError}</span>
+                <!-- Saving amount hero (in the saving currency; the chip switches EUR/USD) -->
+                <section class="amount-hero" aria-label="Amount">
+                    <label class="amount-label" for="saving-amount">{foreignAmountLabel}</label>
+                    <div class={foreignAmountWrapClass}>
+                        <input
+                            id="saving-amount"
+                            class={foreignAmountInputClass}
+                            style={foreignAmountStyle}
+                            type="text"
+                            inputmode="decimal"
+                            enterkeyhint="done"
+                            autocomplete="off"
+                            placeholder="0"
+                            value={foreignAmountDisplay}
+                            aria-invalid={foreignAmountInvalid}
+                            aria-describedby="saving-amount-error"
+                            oninput={handleForeignAmountInput}
+                        />
+                        <template lwc:if={canSwitchSavingCurrency}>
+                            <button
+                                type="button"
+                                class="currency-chip currency-chip_switch"
+                                aria-label={savingCurrencyChipLabel}
+                                title={savingCurrencyChipLabel}
+                                onclick={handleSavingCurrencySwitch}
+                            >
+                                {savingCurrency}<span class="currency-swap" aria-hidden="true">⇄</span>
+                            </button>
+                        </template>
+                        <template lwc:else>
+                            <span class="currency-chip currency-chip_static">{savingCurrency}</span>
+                        </template>
+                    </div>
+                    <div id="saving-amount-error" class="amount-error" aria-live="polite">{foreignAmountError}</div>
+                </section>
+
+                <!-- HUF side (optional) -->
+                <section class="xp-card form-card huf-card">
+                    <label class="field-label" for="huf-amount">
+                        {hufLabel} <span class="field-optional">· optional</span>
+                    </label>
+                    <div class="huf-wrap">
+                        <input
+                            id="huf-amount"
+                            class="qe-input huf-input"
+                            type="text"
+                            inputmode="decimal"
+                            enterkeyhint="done"
+                            autocomplete="off"
+                            placeholder={hufPlaceholder}
+                            value={hufAmountDisplay}
+                            aria-describedby="rate-hint"
+                            oninput={handleHufAmountInput}
+                        />
+                        <span class="huf-suffix" aria-hidden="true">{userCurrency}</span>
+                    </div>
+                    <template lwc:if={hufAmountError}>
+                        <div class="field-error huf-error" role="alert">{hufAmountError}</div>
                     </template>
-                </div>
-                <div class="tiles" role="radiogroup" aria-labelledby="category-label">
-                    <template for:each={categoryTiles} for:item="tile">
-                        <button
-                            key={tile.value}
-                            type="button"
-                            role="radio"
-                            class={tile.className}
-                            style={tile.style}
-                            data-value={tile.value}
-                            aria-checked={tile.checked}
-                            title={tile.label}
-                            tabindex={tile.tabIndex}
-                            onclick={handleTileClick}
-                            onkeydown={handleTileKeyDown}
+                    <div id="rate-hint" class="rate-hint" aria-live="polite">{rateHint}</div>
+                </section>
+
+                <!-- Goal (Buy) -->
+                <template lwc:if={showGoal}>
+                    <section class="xp-card form-card goal-card" aria-label="Savings goal">
+                        <div class="goal-text">{goalText}</div>
+                        <div
+                            class="goal-bar"
+                            role="progressbar"
+                            aria-label={goalAriaLabel}
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            aria-valuenow={goalSavedPercent}
                         >
-                            <span class="xp-icon-bubble tile-bubble" aria-hidden="true">{tile.icon}</span>
-                            <span class="tile-label">{tile.label}</span>
-                        </button>
-                    </template>
-                </div>
-            </section>
+                            <div class="goal-fill" style={goalSavedStyle}></div>
+                            <div class="goal-fill goal-fill_pending" style={goalPendingStyle}></div>
+                            <template lwc:if={showGoalMin}>
+                                <span class="goal-min" style={goalMinStyle}></span>
+                            </template>
+                        </div>
+                        <template lwc:if={goalAfterText}>
+                            <div class="goal-after">{goalAfterText}</div>
+                        </template>
+                    </section>
+                </template>
+            </template>
 
             <!-- Date & description -->
             <section class="xp-card form-card">
@@ -287,7 +438,7 @@
                     </button>
                 </div>
                 <template lwc:if={showDateInput}>
-                    <label class="qe-sr-only" for="payment-date">Date of payment</label>
+                    <label class="qe-sr-only" for="payment-date">{dateInputLabel}</label>
                     <input
                         id="payment-date"
                         class="qe-input date-input"
@@ -297,23 +448,44 @@
                     />
                 </template>
 
-                <label class="qe-sr-only" for="description">Description</label>
-                <div class="description-wrap">
-                    <input
-                        id="description"
-                        class="qe-input description-input"
-                        type="text"
-                        maxlength={descriptionMax}
-                        autocomplete="off"
-                        enterkeyhint="done"
-                        placeholder="What was it? (optional)"
-                        value={description}
-                        oninput={handleDescriptionChange}
-                    />
-                    <template lwc:if={descriptionCounter}>
-                        <span class="description-counter" aria-hidden="true">{descriptionCounter}</span>
-                    </template>
-                </div>
+                <template lwc:if={isExpenseMode}>
+                    <label class="qe-sr-only" for="description">Description</label>
+                    <div class="description-wrap">
+                        <input
+                            id="description"
+                            class="qe-input description-input"
+                            type="text"
+                            maxlength={descriptionMax}
+                            autocomplete="off"
+                            enterkeyhint="done"
+                            placeholder="What was it? (optional)"
+                            value={description}
+                            oninput={handleDescriptionChange}
+                        />
+                        <template lwc:if={descriptionCounter}>
+                            <span class="description-counter" aria-hidden="true">{descriptionCounter}</span>
+                        </template>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <label class="qe-sr-only" for="note">Note</label>
+                    <div class="description-wrap">
+                        <input
+                            id="note"
+                            class="qe-input description-input"
+                            type="text"
+                            maxlength={noteMax}
+                            autocomplete="off"
+                            enterkeyhint="done"
+                            placeholder="Wise, cash, bank… (optional)"
+                            value={note}
+                            oninput={handleNoteChange}
+                        />
+                        <template lwc:if={noteCounter}>
+                            <span class="description-counter" aria-hidden="true">{noteCounter}</span>
+                        </template>
+                    </div>
+                </template>
             </section>
 
             <!-- Actions -->
@@ -325,9 +497,11 @@
                     </div>
                 </template>
                 <div class="actions">
-                    <button type="button" class={secondaryClass} disabled={busy} onclick={handleSaveAndNew}>
-                        {secondaryLabel}
-                    </button>
+                    <template lwc:if={isExpenseMode}>
+                        <button type="button" class={secondaryClass} disabled={busy} onclick={handleSaveAndNew}>
+                            {secondaryLabel}
+                        </button>
+                    </template>
                     <button type="button" class={primaryClass} disabled={busy} onclick={handleSave}>
                         <template lwc:if={primarySpinner}>
                             <span class="btn-spinner" aria-hidden="true"></span>

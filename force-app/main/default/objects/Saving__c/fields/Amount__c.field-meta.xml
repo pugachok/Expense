@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Amount__c</fullName>
+    <description>HUF paid (Buy) or received (Sell). Optional: estimated from the current exchange rates when empty (HUF_Amount_Estimated__c). Drives Net_Savings__c / Free_Balance__c.</description>
+    <label>HUF Amount</label>
+    <precision>16</precision>
+    <required>false</required>
+    <scale>2</scale>
+    <type>Currency</type>
+    <trackTrending>false</trackTrending>
+</CustomField>

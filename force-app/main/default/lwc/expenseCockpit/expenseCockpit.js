@@ -7,6 +7,7 @@ import FORM_FACTOR from '@salesforce/client/formFactor';
 import getCockpit from '@salesforce/apex/ExpenseCockpitController.getCockpit';
 import {
     addDays,
+    fractionDigits,
     formatMoney,
     formatNumber,
     formatShortDate,
@@ -18,6 +19,10 @@ import {
 } from 'c/expenseCockpitFormat';
 
 const PERIOD_OBJECT = 'Accounting_for_Expenses_and_Income__c';
+const SAVING_OBJECT = 'Saving__c';
+/** ExpenseEvents__c message types that change what the cockpit shows. */
+const REFRESH_TYPES = new Set(['expenseCreated', 'periodCreated', 'savingCreated']);
+const MINUS = '\u2212';
 const NARROW_WIDTH = 640;
 const MEDIUM_WIDTH = 980;
 
@@ -38,9 +43,19 @@ function plural(count, one, many) {
     return `${count} ${count === 1 ? one : many}`;
 }
 
+function signed(value, text) {
+    if (value > 0) {
+        return `+${text}`;
+    }
+    return value < 0 ? `${MINUS}${text}` : text;
+}
+
 /**
  * Period cockpit: the Expenses app home page. One Apex call (ExpenseCockpitController.getCockpit) per period;
- * refreshes when the Quick Expense form publishes on ExpenseEvents__c.
+ * refreshes when the Quick Expense form publishes on ExpenseEvents__c (expense, period or saving created).
+ *
+ * Savings: money put aside in foreign currency (Saving__c) is not spendable. "Left", the daily allowance and the even
+ * pace use the spendable money (income - net savings); the ring shows spent, saved and free.
  */
 export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     /** null = the current period (resolved on the server). */
@@ -112,6 +127,9 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
 
     handleExpenseEvent(message) {
         if (!message || !this.wiredResult) {
+            return;
+        }
+        if (message.type && !REFRESH_TYPES.has(message.type)) {
             return;
         }
         refreshApex(this.wiredResult);
@@ -324,18 +342,70 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
         return Number(this.totals.balance) || 0;
     }
 
+    /** Net savings of the period (bought - sold); negative when more was sold. */
+    get netSavings() {
+        return Number(this.totals.netSavings) || 0;
+    }
+
+    get savedPositive() {
+        return Math.max(this.netSavings, 0);
+    }
+
+    get hasSaved() {
+        return this.netSavings !== 0;
+    }
+
+    get freeBalance() {
+        return this.totals.freeBalance !== undefined && this.totals.freeBalance !== null ? Number(this.totals.freeBalance) || 0 : this.remaining;
+    }
+
+    /** Income - net savings: what the even pace spreads over the period. */
+    get spendable() {
+        return this.totals.spendable !== undefined && this.totals.spendable !== null ? Number(this.totals.spendable) || 0 : this.income;
+    }
+
     get remainingAbs() {
         return Math.abs(this.remaining);
     }
 
+    /** The whole ring: income, plus money taken from savings when more was sold than bought. */
+    get ringBase() {
+        return this.income + Math.max(-this.netSavings, 0);
+    }
+
     get ringPercent() {
-        if (this.income > 0) {
-            return (this.spent / this.income) * 100;
+        if (this.ringBase > 0) {
+            return (this.spent / this.ringBase) * 100;
         }
         return this.spent > 0 ? 100 : 0;
     }
 
+    get ringSavedPercent() {
+        return this.ringBase > 0 ? (this.savedPositive / this.ringBase) * 100 : 0;
+    }
+
+    /** Where the spent arc should be today on an even pace (of the spendable money). */
     get pacePercent() {
+        if (!this.isCurrent || !this.period.totalDays) {
+            return null;
+        }
+        if (this.ringBase > 0 && this.totals.paceAmount !== null && this.totals.paceAmount !== undefined) {
+            return (Number(this.totals.paceAmount) / this.ringBase) * 100;
+        }
+        return (this.period.dayOfPeriod / this.period.totalDays) * 100;
+    }
+
+    /** Fill of the hero pace bar: spent share of the spendable money. */
+    get spentOfSpendable() {
+        const p = this.totals.spentOfSpendablePercent;
+        if (p !== null && p !== undefined) {
+            return Number(p);
+        }
+        return this.spent > 0 ? 100 : 0;
+    }
+
+    /** Marker on the hero pace bar: share of the period gone. */
+    get dayPercent() {
         if (!this.isCurrent || !this.period.totalDays) {
             return null;
         }
@@ -355,14 +425,15 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
 
     get ringLabel() {
         const spentPct = this.totals.spentPercent;
-        return `${formatMoney(this.spent, this.iso)} spent${spentPct !== null && spentPct !== undefined ? ` (${spentPct}% of income)` : ''}, ${this.remainingCaption.toLowerCase()} ${formatMoney(this.remainingAbs, this.iso)}`;
+        const saved = this.hasSaved ? `, ${formatMoney(this.savedPositive, this.iso)} saved` : '';
+        return `${formatMoney(this.spent, this.iso)} spent${spentPct !== null && spentPct !== undefined ? ` (${spentPct}% of income)` : ''}${saved}, ${this.remainingCaption.toLowerCase()} ${formatMoney(this.remainingAbs, this.iso)}`;
     }
 
     get remainingCaption() {
         if (this.totals.overspent) {
             return 'Over budget';
         }
-        return this.isPast ? 'Saved' : 'Left';
+        return this.isPast ? 'Left over' : 'Left';
     }
 
     get ringCaption() {
@@ -370,7 +441,13 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     }
 
     get ringSubText() {
-        return this.income > 0 ? `of ${formatMoney(this.income, this.iso)}` : 'No income set';
+        if (this.netSavings > 0) {
+            return `after ${formatNumber(this.netSavings, this.iso)} saved`;
+        }
+        if (this.netSavings < 0) {
+            return `incl. ${formatNumber(-this.netSavings, this.iso)} from savings`;
+        }
+        return this.income > 0 ? `of ${formatNumber(this.income, this.iso)}` : 'No income set';
     }
 
     get allowanceClass() {
@@ -401,15 +478,42 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     }
 
     get closedText() {
-        return this.balance >= 0 ? `Closed with ${formatMoney(this.balance, this.iso)} saved` : `Closed ${formatMoney(Math.abs(this.balance), this.iso)} over budget`;
+        return this.freeBalance >= 0
+            ? `Closed with ${formatMoney(this.freeBalance, this.iso)} left over`
+            : `Closed ${formatMoney(Math.abs(this.freeBalance), this.iso)} over budget`;
+    }
+
+    get closedSub() {
+        return this.netSavings > 0 ? `${formatMoney(this.netSavings, this.iso)} put aside` : '';
     }
 
     get closedClass() {
-        return `allowance${this.balance < 0 ? ' allowance-over' : ''}`;
+        return `allowance${this.freeBalance < 0 ? ' allowance-over' : ''}`;
     }
 
-    get balanceClass() {
-        return `stat-value${this.balance < 0 ? ' is-negative' : ''}`;
+    get freeClass() {
+        return `stat-value${this.freeBalance < 0 ? ' is-negative' : ''}`;
+    }
+
+    get spentDotClass() {
+        return `stat-dot dot-${this.ringTone}`;
+    }
+
+    get savedStatValue() {
+        return Math.abs(this.netSavings);
+    }
+
+    get savedStatLabel() {
+        return this.netSavings < 0 ? 'From savings' : 'Saved';
+    }
+
+    get incomeLine() {
+        const parts = [this.income > 0 ? `Income ${formatMoney(this.income, this.iso)}` : 'No income set'];
+        const savedPct = this.totals.savedPercent;
+        if (this.netSavings > 0 && savedPct !== null && savedPct !== undefined) {
+            parts.push(`${formatNumber(savedPct, null, Number(savedPct) % 1 === 0 ? 0 : 1)}% put aside`);
+        }
+        return parts.join(' · ');
     }
 
     get dayLabel() {
@@ -424,12 +528,16 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     }
 
     get spentPercentText() {
+        if (this.netSavings !== 0) {
+            const q = this.totals.spentOfSpendablePercent;
+            return q === null || q === undefined ? 'Nothing left to spend' : `${formatNumber(q, null, q % 1 === 0 ? 0 : 1)}% of spendable spent`;
+        }
         const p = this.totals.spentPercent;
         return p === null || p === undefined ? 'No income set' : `${formatNumber(p, null, p % 1 === 0 ? 0 : 1)}% of income spent`;
     }
 
     get paceFillStyle() {
-        const width = this.barsReady ? Math.min(100, Math.max(0, this.ringPercent)) : 0;
+        const width = this.barsReady ? Math.min(100, Math.max(0, this.spentOfSpendable)) : 0;
         return `width:${width}%;`;
     }
 
@@ -438,11 +546,11 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     }
 
     get showPaceMarker() {
-        return this.pacePercent !== null;
+        return this.dayPercent !== null;
     }
 
     get paceMarkerStyle() {
-        return `left:${Math.min(100, Math.max(0, this.pacePercent || 0))}%;`;
+        return `left:${Math.min(100, Math.max(0, this.dayPercent || 0))}%;`;
     }
 
     get paceMarkerTitle() {
@@ -450,7 +558,7 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
     }
 
     get paceText() {
-        if (!this.isCurrent || this.totals.paceAmount === null || this.totals.paceAmount === undefined || this.income <= 0) {
+        if (!this.isCurrent || this.totals.paceAmount === null || this.totals.paceAmount === undefined || this.spendable <= 0) {
             return null;
         }
         const diff = Number(this.totals.paceDifference) || 0;
@@ -491,6 +599,200 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
             return '';
         }
         return `${formatMoney(c.currentAmount, this.iso)} vs ${formatMoney(c.previousAmount, this.iso)} in ${c.previousPeriodName}`;
+    }
+
+    // ---------- savings (this period) ----------
+
+    get savings() {
+        return (this.data && this.data.savings) || {};
+    }
+
+    get piggy() {
+        return (this.data && this.data.piggyBank) || {};
+    }
+
+    get hasPeriodSavings() {
+        return !!this.savings.hasSavings;
+    }
+
+    get savingsSub() {
+        const count = this.savings.count || 0;
+        return count ? `${this.period.name} · ${plural(count, 'entry', 'entries')}` : this.period.name;
+    }
+
+    get periodSavedLabel() {
+        return Number(this.savings.netSaved) < 0 ? 'Taken from savings' : 'Saved this period';
+    }
+
+    get periodSavedValue() {
+        return Math.abs(Number(this.savings.netSaved) || 0);
+    }
+
+    get periodSavedIso() {
+        return this.savings.currencyIsoCode || this.iso;
+    }
+
+    get savedShareText() {
+        const p = this.totals.savedPercent;
+        if (!(Number(this.savings.netSaved) > 0) || p === null || p === undefined) {
+            return '';
+        }
+        return `${formatNumber(p, null, Number(p) % 1 === 0 ? 0 : 1)}% of income`;
+    }
+
+    get foreignChips() {
+        return (this.savings.foreign || []).map((f) => ({
+            key: f.currencyCode,
+            text: `${f.estimated ? '≈ ' : ''}${Number(f.amount) < 0 ? MINUS : ''}${formatMoney(Math.abs(Number(f.amount) || 0), f.currencyCode)}`,
+            title: f.estimated ? 'Estimated from the exchange rates (amount not entered)' : ''
+        }));
+    }
+
+    get hasForeignChips() {
+        return this.foreignChips.length > 0;
+    }
+
+    get goal() {
+        const g = this.savings.goal;
+        if (!g || g.minAmount === null || g.minAmount === undefined) {
+            return null;
+        }
+        const min = Number(g.minAmount) || 0;
+        const max = Math.max(Number(g.maxAmount) || 0, min);
+        const progress = Number(g.progress) || 0;
+        const code = g.currencyCode;
+        const scale = Math.max(max * 1.2, progress, 1);
+        const pct = (v) => Math.max(0, Math.min(100, (v / scale) * 100));
+        let statusText;
+        let statusClass;
+        if (g.status === 'within') {
+            statusText = 'In the goal band ✓';
+            statusClass = 'goal-status goal-within';
+        } else if (g.status === 'above') {
+            statusText = 'Above the goal 🎉';
+            statusClass = 'goal-status goal-above';
+        } else {
+            statusText = `${formatMoney(g.toMinimum, code)} to the minimum`;
+            statusClass = 'goal-status goal-below';
+        }
+        const range = min === max ? formatMoney(min, code) : `${formatNumber(min, code)}–${formatMoney(max, code)}`;
+        return {
+            rangeText: `Goal ${range}`,
+            progressText: `${g.progressApproximate ? '≈ ' : ''}${formatMoney(progress, code)}`,
+            progressTitle: g.progressApproximate ? `Other currencies converted to ${code} at current rates; estimates included` : '',
+            statusText,
+            statusClass,
+            fillStyle: `width:${this.barsReady ? pct(Math.max(progress, 0)) : 0}%;`,
+            bandStyle: `left:${pct(min)}%;width:${Math.max(pct(max) - pct(min), 1)}%;`,
+            ariaLabel: `Savings goal ${range}: ${formatMoney(progress, code)} this period`
+        };
+    }
+
+    get savingRows() {
+        const today = this.todayDate;
+        const thisYear = today ? today.getUTCFullYear() : undefined;
+        return (this.savings.items || []).map((r) => {
+            const date = parseDate(r.savingDate);
+            const foreign =
+                r.foreignAmount !== null && r.foreignAmount !== undefined
+                    ? `${r.estimated ? '≈ ' : ''}${r.isBuy ? '+' : MINUS}${formatMoney(r.foreignAmount, r.foreignCurrency)}`
+                    : r.foreignCurrency || '';
+            const rate = r.rate !== null && r.rate !== undefined ? `@ ${formatNumber(r.rate, null, 2)}` : '';
+            return {
+                id: r.id,
+                typeLabel: r.isBuy ? 'Buy' : 'Sell',
+                badgeClass: r.isBuy ? 'sv-type sv-buy' : 'sv-type sv-sell',
+                foreignText: foreign,
+                amountText: formatMoney(r.amount, r.currencyIsoCode),
+                detail: [date ? formatShortDate(date, thisYear && date.getUTCFullYear() !== thisYear) : '', rate, r.note || '']
+                    .filter((t) => !!t)
+                    .join(' · '),
+                ariaLabel: `${r.isBuy ? 'Bought' : 'Sold'} ${foreign} for ${formatMoney(r.amount, r.currencyIsoCode)}, open saving`
+            };
+        });
+    }
+
+    get savingsEmptyText() {
+        return this.piggy.hasHoldings
+            ? 'Nothing put aside this period yet. Add a saving from Quick Expense → Saving.'
+            : 'No savings yet. Add your first saving from Quick Expense → Saving.';
+    }
+
+    handleOpenSaving(event) {
+        const recordId = event.currentTarget.dataset.id;
+        if (!recordId) {
+            return;
+        }
+        this[NavigationMixin.Navigate]({
+            type: 'standard__recordPage',
+            attributes: { recordId, objectApiName: SAVING_OBJECT, actionName: 'view' }
+        });
+    }
+
+    // ---------- piggy bank (all time) ----------
+
+    get hasPiggy() {
+        return !!this.piggy.hasHoldings;
+    }
+
+    get piggyIso() {
+        return this.piggy.currencyIsoCode || this.iso;
+    }
+
+    get piggyValue() {
+        return Number(this.piggy.value) || 0;
+    }
+
+    get piggyNetPaidText() {
+        return `Paid ${formatMoney(this.piggy.netPaid, this.piggyIso)}`;
+    }
+
+    get piggyGain() {
+        return this.gainView(this.piggy.gain, this.piggy.gainPercent, this.piggyIso);
+    }
+
+    gainView(gainValue, gainPercent, code) {
+        const gain = Number(gainValue) || 0;
+        const rounded = Math.round(gain);
+        const pct = gainPercent !== null && gainPercent !== undefined ? Number(gainPercent) : null;
+        const pctText = pct !== null ? ` (${signed(pct, `${formatNumber(Math.abs(pct), null, Math.abs(pct) % 1 === 0 ? 0 : 1)}%`)})` : '';
+        if (rounded === 0) {
+            return { text: `± 0 ${code || ''}`.trim(), cls: 'gain-badge gain-same' };
+        }
+        return {
+            text: `${rounded > 0 ? '▲' : '▼'} ${signed(rounded, formatMoney(Math.abs(gain), code))}${pctText}`,
+            cls: rounded > 0 ? 'xp-badge-positive gain-badge' : 'xp-badge-negative gain-badge'
+        };
+    }
+
+    get holdingRows() {
+        const iso = this.piggyIso;
+        return (this.piggy.holdings || []).map((h) => {
+            const avg = h.averageBuyRate !== null && h.averageBuyRate !== undefined ? Number(h.averageBuyRate) : null;
+            const now = h.currentRate !== null && h.currentRate !== undefined ? Number(h.currentRate) : null;
+            let rateClass = 'rate-now';
+            if (avg !== null && now !== null) {
+                rateClass = now > avg ? 'rate-now rate-up' : now < avg ? 'rate-now rate-down' : 'rate-now';
+            }
+            const gain = this.gainView(h.gain, h.gainPercent, iso);
+            return {
+                key: h.currencyCode,
+                amountText: `${h.estimated ? '≈ ' : ''}${formatNumber(h.amount, h.currencyCode, fractionDigits(h.amount, h.currencyCode))}`,
+                code: h.currencyCode,
+                valueText: `≈ ${formatMoney(h.value, iso)}`,
+                avgText: avg !== null ? `${formatNumber(avg, null, 2)}` : '—',
+                nowText: now !== null ? `${formatNumber(now, null, 2)}` : 'no rate',
+                rateClass,
+                rateTitle: `${iso} per 1 ${h.currencyCode}`,
+                gainText: gain.text,
+                gainClass: `${gain.cls} gain-small`,
+                title: h.estimated ? 'Includes amounts estimated from exchange rates' : ''
+            };
+        });
+    }
+
+    get piggyFootnote() {
+        return `Value and rates at current rates set in Salesforce (${this.piggyIso} per unit).${this.piggy.anyEstimated ? ' ≈ includes estimated amounts.' : ''}`;
     }
 
     // ---------- categories ----------
@@ -641,6 +943,6 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
         if (this.isFuture) {
             return 'Starts on payday';
         }
-        return 'Cumulative spending vs an even spread of income';
+        return this.netSavings > 0 ? 'Cumulative spending vs an even spread of income after savings' : 'Cumulative spending vs an even spread of income';
     }
 }

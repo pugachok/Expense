@@ -50,6 +50,54 @@ select:focus-visible {
     border: 0;
 }
 
+/* ---- Segmented controls (mode, Buy / Sell) ---- */
+
+.segmented {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border: 1px solid var(--xp-border);
+    border-radius: 14px;
+    background: var(--xp-surface-muted);
+}
+
+.segment {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 2.25rem;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--xp-text-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--qe-dur) var(--xp-ease), color var(--qe-dur) var(--xp-ease),
+        box-shadow var(--qe-dur) var(--xp-ease);
+}
+
+.segment:hover {
+    color: var(--xp-text);
+}
+
+.segment_selected,
+.segment_selected:hover {
+    background: var(--xp-surface);
+    color: var(--xp-accent-strong);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.mode-toggle {
+    background: var(--xp-surface);
+}
+
+.segment_mode.segment_selected,
+.segment_mode.segment_selected:hover {
+    background: var(--xp-accent);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(34, 160, 107, 0.28);
+}
+
 /* ---- Period hero card ---- */
 
 .period-card {
@@ -143,7 +191,59 @@ select:focus-visible {
     color: #fecaca;
 }
 
+.free-value {
+    font-size: 1.75rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.stat-value_small {
+    font-size: 0.9375rem;
+    opacity: 0.9;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1rem;
+    margin-top: 0.55rem;
+    font-size: 0.75rem;
+    background: transparent;
+}
+
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+    background: transparent;
+    opacity: 0.9;
+}
+
+.legend-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: #ffffff;
+}
+
+.legend-dot_saved {
+    background: rgba(255, 255, 255, 0.55);
+}
+
+.legend-dot_warning {
+    background: #fcd34d;
+}
+
+.legend-value {
+    font-weight: 600;
+}
+
 .progress {
+    display: flex;
     height: 6px;
     margin-top: 0.75rem;
     border-radius: 999px;
@@ -152,14 +252,18 @@ select:focus-visible {
 }
 
 .progress-fill {
+    flex-shrink: 0;
     height: 100%;
-    border-radius: inherit;
     background: #ffffff;
     transition: width 400ms var(--xp-ease);
 }
 
 .progress-fill_warning {
     background: #fcd34d;
+}
+
+.progress-fill_saved {
+    background: rgba(255, 255, 255, 0.55);
 }
 
 .comparison {
@@ -411,6 +515,18 @@ select:focus-visible {
 
 .currency-chip:active {
     transform: scale(0.96);
+}
+
+.currency-chip_static,
+.currency-chip_static:hover {
+    border-color: var(--xp-border);
+    background: var(--xp-surface-muted);
+    box-shadow: none;
+    cursor: default;
+}
+
+.currency-chip_static:active {
+    transform: none;
 }
 
 .chevron {
@@ -677,6 +793,113 @@ select:focus-visible {
     font-variant-numeric: tabular-nums;
 }
 
+/* ---- Saving: currency switch, HUF side, rate, goal ---- */
+
+.currency-chip_switch {
+    gap: 0.3rem;
+    border-color: var(--xp-accent);
+}
+
+.currency-swap {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--xp-accent-strong);
+}
+
+.field-optional {
+    font-weight: 400;
+    opacity: 0.8;
+}
+
+.huf-card .field-label {
+    margin-top: 0;
+}
+
+.huf-wrap {
+    position: relative;
+}
+
+.huf-input {
+    padding-right: 3.5rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.huf-suffix {
+    position: absolute;
+    top: 50%;
+    right: 0.85rem;
+    transform: translateY(-50%);
+    background: transparent;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--xp-text-muted);
+    pointer-events: none;
+}
+
+.huf-error {
+    margin-top: 0.35rem;
+}
+
+.rate-hint {
+    min-height: 1rem;
+    margin-top: 0.45rem;
+    background: transparent;
+    font-size: 0.75rem;
+    color: var(--xp-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.goal-card {
+    padding: 0.8rem 0.9rem;
+    animation: qe-rise var(--qe-dur) var(--xp-ease);
+}
+
+.goal-text {
+    background: transparent;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--xp-text);
+}
+
+.goal-bar {
+    position: relative;
+    display: flex;
+    height: 8px;
+    margin-top: 0.55rem;
+    border-radius: 999px;
+    background: var(--xp-surface-muted);
+    overflow: hidden;
+}
+
+.goal-fill {
+    flex-shrink: 0;
+    height: 100%;
+    background: var(--xp-accent);
+    transition: width 300ms var(--xp-ease);
+}
+
+.goal-fill_pending {
+    background: rgba(34, 160, 107, 0.35);
+}
+
+.goal-min {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--xp-text-muted);
+    opacity: 0.45;
+}
+
+.goal-after {
+    margin-top: 0.45rem;
+    background: transparent;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--xp-accent-strong);
+}
+
 /* ---- Action bar ---- */
 
 .action-bar {
@@ -878,6 +1101,7 @@ select:focus-visible {
     .date-input,
     .error-banner,
     .btn_success,
+    .goal-card,
     .skeleton {
         animation: none;
     }
@@ -896,6 +1120,8 @@ select:focus-visible {
     .currency-chip,
     .link-button,
     .icon-button,
+    .segment,
+    .goal-fill,
     .progress-fill {
         transition: none;
     }

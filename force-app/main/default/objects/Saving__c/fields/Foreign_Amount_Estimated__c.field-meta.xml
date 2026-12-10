@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Foreign_Amount_Estimated__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Foreign_Amount__c was computed from exchange rates, not entered.</description>
+    <label>Foreign Amount Estimated</label>
+    <type>Checkbox</type>
+    <trackTrending>false</trackTrending>
+</CustomField>

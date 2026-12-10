@@ -13,6 +13,8 @@
                 </div>
                 <div class="cp-grid">
                     <div class="sk sk-hero cp-hero"></div>
+                    <div class="sk sk-card sk-short cp-savings"></div>
+                    <div class="sk sk-card sk-short cp-piggy"></div>
                     <div class="sk sk-card cp-chart-card"></div>
                     <div class="sk sk-card cp-categories"></div>
                     <div class="sk sk-card sk-short cp-feed"></div>
@@ -78,6 +80,7 @@
                         <div class="ring-box">
                             <c-expense-cockpit-ring
                                 percent={ringPercent}
+                                saved-percent={ringSavedPercent}
                                 pace-percent={pacePercent}
                                 tone={ringTone}
                                 label={ringLabel}
@@ -96,30 +99,36 @@
                         <template lwc:else>
                             <div class={closedClass}>
                                 <span class="allowance-main">{closedText}</span>
+                                <template lwc:if={closedSub}>
+                                    <span class="allowance-sub">{closedSub}</span>
+                                </template>
                             </div>
                         </template>
                     </div>
 
                     <div class="hero-body">
-                        <div class="stats">
-                            <div class="stat">
-                                <span class="stat-label">Spent</span>
-                                <span class="stat-value">
-                                    <c-expense-cockpit-amount value={spent} currency-code={iso}></c-expense-cockpit-amount>
-                                </span>
+                        <div class="stats-block">
+                            <div class="stats">
+                                <div class="stat">
+                                    <span class="stat-label"><span class={spentDotClass} aria-hidden="true"></span>Spent</span>
+                                    <span class="stat-value">
+                                        <c-expense-cockpit-amount value={spent} currency-code={iso}></c-expense-cockpit-amount>
+                                    </span>
+                                </div>
+                                <div class="stat">
+                                    <span class="stat-label"><span class="stat-dot dot-saved" aria-hidden="true"></span>{savedStatLabel}</span>
+                                    <span class="stat-value">
+                                        <c-expense-cockpit-amount value={savedStatValue} currency-code={iso}></c-expense-cockpit-amount>
+                                    </span>
+                                </div>
+                                <div class="stat">
+                                    <span class="stat-label"><span class="stat-dot dot-free" aria-hidden="true"></span>Free</span>
+                                    <span class={freeClass}>
+                                        <c-expense-cockpit-amount value={freeBalance} currency-code={iso}></c-expense-cockpit-amount>
+                                    </span>
+                                </div>
                             </div>
-                            <div class="stat">
-                                <span class="stat-label">Income</span>
-                                <span class="stat-value">
-                                    <c-expense-cockpit-amount value={income} currency-code={iso}></c-expense-cockpit-amount>
-                                </span>
-                            </div>
-                            <div class="stat">
-                                <span class="stat-label">Balance</span>
-                                <span class={balanceClass}>
-                                    <c-expense-cockpit-amount value={balance} currency-code={iso}></c-expense-cockpit-amount>
-                                </span>
-                            </div>
+                            <div class="stats-foot">{incomeLine}</div>
                         </div>
 
                         <div class="pace">
@@ -151,6 +160,118 @@
                     </div>
                 </section>
 
+                <!-- Savings of this period -->
+                <section class="xp-card cp-savings" aria-label="Savings this period">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Savings</div>
+                            <div class="card-sub">{savingsSub}</div>
+                        </div>
+                        <span class="xp-icon-bubble sv-bubble" aria-hidden="true">💶</span>
+                    </div>
+                    <template lwc:if={hasPeriodSavings}>
+                        <div class="sv-headline">
+                            <span class="sv-label">{periodSavedLabel}</span>
+                            <span class="sv-amount">
+                                <c-expense-cockpit-amount value={periodSavedValue} currency-code={periodSavedIso}></c-expense-cockpit-amount>
+                            </span>
+                            <template lwc:if={savedShareText}>
+                                <span class="sv-share">{savedShareText}</span>
+                            </template>
+                        </div>
+                        <template lwc:if={hasForeignChips}>
+                            <div class="sv-chips">
+                                <template for:each={foreignChips} for:item="f">
+                                    <span key={f.key} class="sv-chip" title={f.title}>{f.text}</span>
+                                </template>
+                            </div>
+                        </template>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block empty-compact">
+                            <span class="empty-emoji" aria-hidden="true">🐷</span>
+                            <span>{savingsEmptyText}</span>
+                        </div>
+                    </template>
+
+                    <template lwc:if={goal}>
+                        <div class="goal" role="img" aria-label={goal.ariaLabel}>
+                            <div class="goal-head">
+                                <span class="goal-progress" title={goal.progressTitle}>{goal.progressText}</span>
+                                <span class="goal-range">{goal.rangeText}</span>
+                            </div>
+                            <div class="goal-track">
+                                <div class="goal-band" style={goal.bandStyle}></div>
+                                <div class="goal-fill" style={goal.fillStyle}></div>
+                            </div>
+                            <div class={goal.statusClass}>{goal.statusText}</div>
+                        </div>
+                    </template>
+
+                    <template lwc:if={hasPeriodSavings}>
+                        <ul class="sv-list">
+                            <template for:each={savingRows} for:item="r">
+                                <li key={r.id}>
+                                    <button class="sv-row" data-id={r.id} onclick={handleOpenSaving} aria-label={r.ariaLabel}>
+                                        <span class={r.badgeClass}>{r.typeLabel}</span>
+                                        <span class="sv-text">
+                                            <span class="sv-foreign">{r.foreignText}</span>
+                                            <span class="sv-detail">{r.detail}</span>
+                                        </span>
+                                        <span class="sv-paid">{r.amountText}</span>
+                                    </button>
+                                </li>
+                            </template>
+                        </ul>
+                    </template>
+                </section>
+
+                <!-- Piggy bank: all savings ever -->
+                <section class="xp-card cp-piggy" aria-label="Piggy bank">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Piggy bank</div>
+                            <div class="card-sub">Everything put aside so far</div>
+                        </div>
+                        <span class="xp-icon-bubble sv-bubble" aria-hidden="true">🐷</span>
+                    </div>
+                    <template lwc:if={hasPiggy}>
+                        <div class="pg-summary">
+                            <div class="pg-value">
+                                <span class="sv-label">Worth now</span>
+                                <span class="sv-amount">
+                                    <c-expense-cockpit-amount value={piggyValue} currency-code={piggyIso}></c-expense-cockpit-amount>
+                                </span>
+                                <span class="sv-share">{piggyNetPaidText}</span>
+                            </div>
+                            <span class={piggyGain.cls}>{piggyGain.text}</span>
+                        </div>
+                        <ul class="pg-list">
+                            <template for:each={holdingRows} for:item="h">
+                                <li key={h.key} class="pg-row" title={h.title}>
+                                    <div class="pg-top">
+                                        <span class="pg-amount">{h.amountText}<span class="iso">{h.code}</span></span>
+                                        <span class="pg-worth">{h.valueText}</span>
+                                    </div>
+                                    <div class="pg-bottom">
+                                        <span class="pg-rates" title={h.rateTitle}>
+                                            avg {h.avgText} → now <span class={h.rateClass}>{h.nowText}</span>
+                                        </span>
+                                        <span class={h.gainClass}>{h.gainText}</span>
+                                    </div>
+                                </li>
+                            </template>
+                        </ul>
+                        <p class="pg-foot">{piggyFootnote}</p>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block empty-compact">
+                            <span class="empty-emoji" aria-hidden="true">🪙</span>
+                            <span>Your piggy bank is empty. Add your first saving from Quick Expense → Saving.</span>
+                        </div>
+                    </template>
+                </section>
+
                 <!-- Pace chart -->
                 <section class="xp-card cp-chart-card" aria-label="Spending pace">
                     <div class="card-head">
@@ -161,7 +282,7 @@
                     </div>
                     <c-expense-cockpit-chart
                         days={chartDays}
-                        income={income}
+                        income={spendable}
                         today-day={period.dayOfPeriod}
                         state={period.state}
                         currency-code={iso}

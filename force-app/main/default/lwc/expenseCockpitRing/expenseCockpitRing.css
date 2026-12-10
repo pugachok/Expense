@@ -12,12 +12,17 @@
     -webkit-tap-highlight-color: transparent;
     position: relative;
     width: 100%;
-    aspect-ratio: 1 / 1;
+    /* Square box via padding (no aspect-ratio for old mobile WebViews). */
+    height: 0;
+    padding-bottom: 100%;
 }
 
 .ring-svg {
     background: transparent;
     display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
     overflow: visible;
@@ -34,8 +39,18 @@
     transition: stroke-dashoffset 1.3s var(--xp-ease), stroke 0.4s ease, opacity 0.3s ease;
 }
 
-.progress.is-empty {
+.progress.is-empty,
+.saved.is-empty {
     opacity: 0;
+}
+
+/* Saved: calm sky, distinct from the ok green, warn amber and over red. */
+.saved {
+    fill: none;
+    stroke: #7dd3fc;
+    stroke-linecap: round;
+    opacity: 0.95;
+    transition: stroke-dashoffset 1.3s var(--xp-ease), opacity 0.3s ease;
 }
 
 .tone-ok {
@@ -86,7 +101,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .progress {
+    .progress,
+    .saved {
         transition: none;
     }
 }
