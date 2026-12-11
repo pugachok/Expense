@@ -1,0 +1,278 @@
+<template>
+    <div class={rootClass}>
+        <!-- Loading -->
+        <template lwc:if={showSkeleton}>
+            <div class="skeleton" aria-busy="true" aria-label="Loading trends">
+                <div class="sk sk-line sk-title"></div>
+                <div class="kpis">
+                    <div class="sk sk-kpi"></div>
+                    <div class="sk sk-kpi"></div>
+                    <div class="sk sk-kpi"></div>
+                    <div class="sk sk-kpi"></div>
+                </div>
+                <div class="sk sk-card"></div>
+                <div class="sk sk-card sk-short"></div>
+            </div>
+        </template>
+
+        <!-- Error -->
+        <template lwc:elseif={showError}>
+            <div class="xp-card state-card" role="alert">
+                <span class="xp-icon-bubble state-bubble state-bubble-error">⚠️</span>
+                <h2 class="state-title">Couldn't load your trends</h2>
+                <p class="xp-muted state-text">{errorText}</p>
+                <button class="primary-btn" onclick={handleRetry}>Try again</button>
+            </div>
+        </template>
+
+        <!-- No started period -->
+        <template lwc:elseif={noPeriods}>
+            <div class="xp-card state-card">
+                <span class="xp-icon-bubble state-bubble">📈</span>
+                <h2 class="state-title">No periods yet</h2>
+                <p class="xp-muted state-text">Trends appear once your first period has started.</p>
+                <button class="primary-btn" onclick={handleOpenPeriods}>Open periods</button>
+            </div>
+        </template>
+
+        <template lwc:elseif={showTrends}>
+            <!-- Header -->
+            <header class="tr-header">
+                <div class="tr-title">
+                    <h1 class="tr-name">Trends</h1>
+                    <div class="tr-sub">{subtitle}</div>
+                </div>
+                <div class="range" role="group" aria-label="Number of periods">
+                    <template for:each={rangeOptions} for:item="r">
+                        <button key={r.value} class={r.cls} data-value={r.value} aria-pressed={r.pressed} onclick={handleRange}>{r.label}</button>
+                    </template>
+                </div>
+            </header>
+
+            <template lwc:if={inlineError}>
+                <div class="inline-error" role="alert">Couldn't refresh: {inlineError}</div>
+            </template>
+
+            <!-- KPI strip -->
+            <div class="kpis">
+                <template for:each={kpis} for:item="k">
+                    <div key={k.key} class="xp-card kpi" title={k.title}>
+                        <div class="kpi-label">{k.label}</div>
+                        <div class={k.valueCls}>
+                            <span class="xp-amount">{k.value}</span>
+                            <template lwc:if={k.unit}>
+                                <span class="kpi-unit">{k.unit}</span>
+                            </template>
+                        </div>
+                        <div class={k.subCls}>{k.sub}</div>
+                    </div>
+                </template>
+            </div>
+
+            <!-- Chart -->
+            <section class="xp-card chart-card" aria-label="Spending by period">
+                <div class="card-head">
+                    <div class="xp-card-title card-title">{chartTitle}</div>
+                    <template lwc:if={isCategoryMode}>
+                        <button class="xp-chip xp-chip-selected" onclick={handleShowAll}>✕ All categories</button>
+                    </template>
+                </div>
+
+                <template lwc:if={isCategoryMode}>
+                    <div class="legend" aria-hidden="true">
+                        <span class="legend-item"><span class="swatch swatch-avg"></span>Average</span>
+                        <span class="legend-item"><span class="swatch swatch-current"></span>Running period</span>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <div class="legend">
+                        <template for:each={legend} for:item="l">
+                            <button key={l.key} class={l.cls} data-value={l.value} title={l.title} onclick={handleLegendClick}>
+                                <span class="swatch" style={l.style}></span>{l.label}
+                            </button>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="chart-wrap" tabindex="0" role="img" aria-label={chartAriaLabel} onkeydown={handleChartKeydown}>
+                    <svg class="chart" viewBox={viewBox} height={svgHeight} aria-hidden="true">
+                        <template for:each={gridLines} for:item="g">
+                            <g key={g.key}>
+                                <line class="grid-line" x1={gridX1} x2={gridX2} y1={g.y} y2={g.y}></line>
+                                <text class="grid-label" x={gridLabelX} y={g.labelY} text-anchor="end">{g.label}</text>
+                            </g>
+                        </template>
+
+                        <template for:each={chartBars} for:item="b">
+                            <g key={b.key} class={b.cls}>
+                                <template for:each={b.rects} for:item="r">
+                                    <rect key={r.key} class="seg" x={r.x} y={r.y} width={r.width} height={r.height} fill={r.fill} rx="2"></rect>
+                                </template>
+                                <template lwc:if={b.outline}>
+                                    <rect class={b.outlineCls} x={b.outlineX} y={b.outlineY} width={b.outlineWidth} height={b.outlineHeight} rx="4"></rect>
+                                </template>
+                                <template lwc:if={b.showValue}>
+                                    <text class="bar-value" x={b.cx} y={b.valueY} text-anchor="middle">{b.valueText}</text>
+                                </template>
+                            </g>
+                        </template>
+
+                        <template lwc:if={hasAverageLine}>
+                            <line class="avg-line" x1={gridX1} x2={gridX2} y1={averageY} y2={averageY}></line>
+                            <text class="avg-label" x={averageLabelX} y={averageLabelY}>{averageLabel}</text>
+                        </template>
+
+                        <template for:each={xLabels} for:item="l">
+                            <g key={l.key}>
+                                <text class={l.cls} x={l.x} y={l.y} text-anchor="middle">{l.text}</text>
+                                <template lwc:if={l.yearText}>
+                                    <text class="year-label" x={l.x} y={l.yearY} text-anchor="middle">{l.yearText}</text>
+                                </template>
+                            </g>
+                        </template>
+
+                        <!-- Tap targets: a full-height column per period, drawn last so they sit on top. -->
+                        <template for:each={chartBars} for:item="b">
+                            <rect
+                                key={b.hitKey}
+                                class="hit"
+                                x={b.hitX}
+                                y={b.hitY}
+                                width={b.hitWidth}
+                                height={b.hitHeight}
+                                data-index={b.index}
+                                onclick={handleBarClick}
+                            ></rect>
+                        </template>
+                    </svg>
+                </div>
+                <template lwc:if={chartHint}>
+                    <div class="chart-hint">{chartHint}</div>
+                </template>
+
+                <!-- Breakdown of the tapped period -->
+                <template lwc:if={selectedPeriod}>
+                    <div class="breakdown" aria-live="polite">
+                        <div class="bd-head">
+                            <button class="nav-btn" onclick={handlePreviousPeriod} disabled={noPreviousPeriod} aria-label="Previous period">‹</button>
+                            <div class="bd-title">
+                                <div class="bd-name">
+                                    {selectedPeriod.name}
+                                    <template lwc:if={selectedPeriod.isCurrent}>
+                                        <span class="chip-current">In progress</span>
+                                    </template>
+                                </div>
+                                <div class="bd-range">{selectedPeriod.dateRange}</div>
+                            </div>
+                            <button class="nav-btn" onclick={handleNextPeriod} disabled={noNextPeriod} aria-label="Next period">›</button>
+                            <button class="close-btn" onclick={handleCloseBreakdown} aria-label="Close">✕</button>
+                        </div>
+
+                        <div class="bd-stats">
+                            <div class="bd-stat">
+                                <span class="bd-stat-label">Spent</span>
+                                <span class="bd-stat-value">{selectedPeriod.total}</span>
+                            </div>
+                            <div class="bd-stat">
+                                <span class="bd-stat-label">Income</span>
+                                <span class="bd-stat-value">{selectedPeriod.income}</span>
+                            </div>
+                            <template lwc:if={selectedPeriod.hasSaved}>
+                                <div class="bd-stat">
+                                    <span class="bd-stat-label">Saved</span>
+                                    <span class="bd-stat-value">{selectedPeriod.saved}</span>
+                                </div>
+                            </template>
+                            <div class="bd-stat">
+                                <span class="bd-stat-label">Left</span>
+                                <span class={selectedPeriod.freeCls}>{selectedPeriod.free}</span>
+                            </div>
+                        </div>
+                        <template lwc:if={selectedPeriod.vsAverage}>
+                            <div class={selectedPeriod.vsAverageCls}>{selectedPeriod.vsAverage}</div>
+                        </template>
+
+                        <template lwc:if={selectedPeriod.hasRows}>
+                            <ul class="bd-list">
+                                <template for:each={selectedPeriod.rows} for:item="row">
+                                    <li key={row.key} class={row.cls} data-value={row.value} onclick={handleBreakdownCategory}>
+                                        <span class="xp-icon-bubble bd-bubble" style={row.bubbleStyle} aria-hidden="true">{row.icon}</span>
+                                        <div class="bd-main">
+                                            <div class="bd-line">
+                                                <span class="bd-label">{row.label}</span>
+                                                <span class="bd-amount">{row.amount}</span>
+                                            </div>
+                                            <div class="bd-track"><div class="bd-fill" style={row.fillStyle}></div></div>
+                                        </div>
+                                        <span class="bd-share">{row.share}</span>
+                                    </li>
+                                </template>
+                            </ul>
+                        </template>
+                        <template lwc:else>
+                            <div class="empty-text">No expenses in this period.</div>
+                        </template>
+
+                        <button class="primary-btn bd-open" onclick={handleOpenPeriod}>Open period</button>
+                    </div>
+                </template>
+            </section>
+
+            <!-- Categories -->
+            <section class="xp-card cat-card" aria-label="Categories">
+                <div class="card-head">
+                    <div class="xp-card-title card-title">Categories</div>
+                    <template lwc:if={lastCompleteName}>
+                        <div class="card-sub">Trend: {lastCompleteName} vs the average before it</div>
+                    </template>
+                </div>
+                <template lwc:if={hasCategories}>
+                    <div class="cat-head" aria-hidden="true">
+                        <span class="col-name">Category</span>
+                        <span class="col-num">Avg / period</span>
+                        <span class="col-num">Last period</span>
+                        <span class="col-trend">Trend</span>
+                        <span class="col-spark"></span>
+                    </div>
+                    <ul class="cat-list">
+                        <template for:each={categoryRows} for:item="c">
+                            <li
+                                key={c.key}
+                                class={c.cls}
+                                role="button"
+                                tabindex="0"
+                                aria-pressed={c.pressed}
+                                aria-label={c.ariaLabel}
+                                data-value={c.value}
+                                onclick={handleCategoryClick}
+                                onkeydown={handleCategoryKeydown}
+                            >
+                                <span class="xp-icon-bubble cat-bubble" style={c.bubbleStyle} aria-hidden="true">{c.icon}</span>
+                                <div class="col-name">
+                                    <div class="cat-label">{c.label}</div>
+                                    <div class="cat-sub wide-only">{c.share}</div>
+                                    <div class="cat-sub narrow-only">avg {c.averageCompact} · last {c.lastCompact}</div>
+                                </div>
+                                <span class="col-num wide-only">{c.average}</span>
+                                <span class="col-num wide-only">{c.last}</span>
+                                <span class="col-trend">
+                                    <span class={c.badge.cls} title={c.badge.title}>
+                                        <span class="trend-arrow" aria-hidden="true">{c.badge.arrow}</span>{c.badge.text}
+                                    </span>
+                                </span>
+                                <svg class="col-spark spark" viewBox={c.spark.viewBox} width={c.spark.width} height={c.spark.height} aria-hidden="true">
+                                    <line class="spark-avg" x1="0" x2={c.spark.width} y1={c.spark.avgY} y2={c.spark.avgY}></line>
+                                    <polyline class="spark-line" points={c.spark.points} style={c.spark.lineStyle}></polyline>
+                                    <circle class={c.spark.dotCls} cx={c.spark.dotX} cy={c.spark.dotY} r="2.5" style={c.spark.dotStyle}></circle>
+                                </svg>
+                            </li>
+                        </template>
+                    </ul>
+                </template>
+                <template lwc:else>
+                    <div class="empty-text">No expenses in these periods.</div>
+                </template>
+            </section>
+        </template>
+    </div>
+</template>

@@ -273,6 +273,8 @@ export default class QuickExpense extends LightningElement {
     comparison;
     newPeriodDefaults;
     savings; // getFormData().savings: rates, goal, this period's net saved
+    activeTrip; // getFormData().activeTrip: the trip on today ({ id, name, ... }) or undefined
+    tripOn = true; // tag new records with the active trip (chip, on by default)
     loaded = false;
     error;
     saving = false;
@@ -328,6 +330,12 @@ export default class QuickExpense extends LightningElement {
             this.comparison = data.comparison;
             this.newPeriodDefaults = data.newPeriodDefaults;
             this.savings = data.savings;
+            const trip = data.activeTrip || undefined;
+            if (!trip || !this.activeTrip || trip.id !== this.activeTrip.id) {
+                // A new trip (or none): the chip starts on again.
+                this.tripOn = true;
+            }
+            this.activeTrip = trip;
             if (!this.savingCurrency && data.savings) {
                 this.savingCurrency = data.savings.defaultCurrency;
             }
@@ -1080,12 +1088,13 @@ export default class QuickExpense extends LightningElement {
                 category: this.category,
                 paymentDate: this.paymentDate,
                 currencyIsoCode: this.currencyIsoCode,
-                description: description || null
+                description: description || null,
+                tripId: this.tripIdToTag
             });
             this.dispatchEvent(
                 new ShowToastEvent({
                     title: 'Expense added',
-                    message: `${result.expenseName} → ${result.period.periodName}`,
+                    message: `${result.expenseName} → ${result.period.periodName}${this.tripSuffix}`,
                     variant: 'success'
                 })
             );
@@ -1147,6 +1156,44 @@ export default class QuickExpense extends LightningElement {
             this.showDateInput = false;
         }
         this.focusAmount(false);
+    }
+
+    // ---- Trip ----
+
+    /** Trip__c Id for the next save: the active trip while its chip is on, else null. */
+    get tripIdToTag() {
+        return this.activeTrip && this.tripOn ? this.activeTrip.id : null;
+    }
+
+    get tripSuffix() {
+        return this.tripIdToTag ? ` · ✈ ${this.activeTrip.name}` : '';
+    }
+
+    get tripChipClass() {
+        return `xp-chip trip-chip${this.tripOn ? ' xp-chip-selected' : ''}`;
+    }
+
+    get tripPressed() {
+        return this.tripOn ? 'true' : 'false';
+    }
+
+    get tripCheck() {
+        return this.tripOn ? '✓' : '';
+    }
+
+    get tripChipTitle() {
+        return this.tripOn ? 'Tagged with this trip. Tap to leave it out.' : 'Not tagged. Tap to add it to this trip.';
+    }
+
+    get tripHint() {
+        if (!this.tripOn) {
+            return 'Not part of the trip';
+        }
+        return this.isSavingMode ? 'Counts as money for the trip' : 'Counts in the trip cost';
+    }
+
+    handleTripToggle() {
+        this.tripOn = !this.tripOn;
     }
 
     // ---- Mode ----
@@ -1529,13 +1576,14 @@ export default class QuickExpense extends LightningElement {
                 foreignCurrency: this.savingCurrency,
                 foreignAmount: this.foreignAmountValue,
                 savingDate: this.paymentDate,
-                note: note || null
+                note: note || null,
+                tripId: this.tripIdToTag
             });
             const amountText = formatMoney(result.foreignAmount, result.foreignCurrency || this.savingCurrency);
             this.dispatchEvent(
                 new ShowToastEvent({
                     title: isBuy ? 'Saving recorded' : 'Sale recorded',
-                    message: `${result.savingName} → ${result.period.periodName} · ${amountText}`,
+                    message: `${result.savingName} → ${result.period.periodName} · ${amountText}${this.tripSuffix}`,
                     variant: 'success'
                 })
             );

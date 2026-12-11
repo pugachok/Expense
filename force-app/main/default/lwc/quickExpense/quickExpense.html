@@ -448,6 +448,24 @@
                     />
                 </template>
 
+                <!-- Active trip: tags the expense / saving with Trip__c while on -->
+                <template lwc:if={activeTrip}>
+                    <div class="trip-row">
+                        <button
+                            type="button"
+                            class={tripChipClass}
+                            aria-pressed={tripPressed}
+                            title={tripChipTitle}
+                            onclick={handleTripToggle}
+                        >
+                            <span aria-hidden="true">✈</span>
+                            <span class="trip-name">{activeTrip.name}</span>
+                            <span class="trip-check" aria-hidden="true">{tripCheck}</span>
+                        </button>
+                        <span class="trip-hint">{tripHint}</span>
+                    </div>
+                </template>
+
                 <template lwc:if={isExpenseMode}>
                     <label class="qe-sr-only" for="description">Description</label>
                     <div class="description-wrap">

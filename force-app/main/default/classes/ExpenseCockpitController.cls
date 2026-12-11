@@ -26,9 +26,12 @@
  *   cost basis; Signed_Amount__c is 0 for them, so they never change a period's Net_Savings__c / Free_Balance__c, and
  *   the period block leaves them out.
  *
- * Six SOQL queries per call, whatever the data size: periods, currency rates, one aggregate over the period and the
- * previous one (grouped by period, category and date), the latest expenses, the period's savings and one aggregate
- * over all savings.
+ * Trips: activeTrip is the trip on today (TripController.findActiveTrip, with what was spent on it so far), whatever
+ * the selected period.
+ *
+ * At most nine SOQL queries per call, whatever the data size: periods, currency rates, one aggregate over the period and
+ * the previous one (grouped by period, category and date), the latest expenses, the period's savings, one aggregate
+ * over all savings, and the active trip (trip, rates, its expenses).
  */
 public with sharing class ExpenseCockpitController {
 	public static final Integer RECENT_EXPENSE_COUNT = 20;
@@ -87,6 +90,8 @@ public with sharing class ExpenseCockpitController {
 		@AuraEnabled public PeriodSavings savings;
 		/** All savings ever, whatever the selected period. */
 		@AuraEnabled public PiggyBank piggyBank;
+		/** The trip on today (with spentSoFar), or null. */
+		@AuraEnabled public TripController.ActiveTrip activeTrip;
 	}
 
 	public class PeriodInfo {
@@ -356,6 +361,7 @@ public with sharing class ExpenseCockpitController {
 		addRecentExpenses(cockpit, rates, styles);
 		cockpit.savings = periodSavings(cockpit.period, cockpit.totals.netSavings, rates);
 		cockpit.piggyBank = piggyBank(rates);
+		cockpit.activeTrip = TripController.findActiveTrip(today, true);
 		return cockpit;
 	}
 

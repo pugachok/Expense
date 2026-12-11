@@ -73,6 +73,22 @@
                 <div class="inline-error" role="alert">Couldn't refresh: {inlineError}</div>
             </template>
 
+            <!-- Active trip -->
+            <template lwc:if={activeTrip}>
+                <button class="trip-card" onclick={handleOpenTrip} aria-label={activeTrip.ariaLabel}>
+                    <span class="trip-icon" aria-hidden="true">✈</span>
+                    <span class="trip-text">
+                        <span class="trip-name">{activeTrip.name}</span>
+                        <span class="trip-meta">{activeTrip.dayText}</span>
+                    </span>
+                    <span class="trip-spent">
+                        <span class="trip-spent-label">spent</span>
+                        <span class="trip-spent-value">{activeTrip.spentText}</span>
+                    </span>
+                    <span class="trip-arrow" aria-hidden="true">›</span>
+                </button>
+            </template>
+
             <div class="cp-grid">
                 <!-- Hero -->
                 <section class="xp-card xp-hero cp-hero" aria-label="Period overview">

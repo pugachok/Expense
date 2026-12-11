@@ -1,0 +1,239 @@
+<template>
+    <div class={rootClass}>
+        <!-- Loading -->
+        <template lwc:if={showSkeleton}>
+            <div class="skeleton" aria-busy="true" aria-label="Loading the trip">
+                <div class="sk sk-hero"></div>
+                <div class="tp-grid">
+                    <div class="sk sk-card tp-categories"></div>
+                    <div class="sk sk-card tp-savings"></div>
+                </div>
+            </div>
+        </template>
+
+        <!-- Error -->
+        <template lwc:elseif={showError}>
+            <div class="xp-card state-card" role="alert">
+                <span class="xp-icon-bubble state-bubble state-bubble-error" aria-hidden="true">⚠️</span>
+                <h2 class="state-title">Couldn't load the trip</h2>
+                <p class="xp-muted state-text">{errorText}</p>
+                <button class="primary-btn" onclick={handleRetry}>Try again</button>
+            </div>
+        </template>
+
+        <!-- App page without a trip on today -->
+        <template lwc:elseif={showNoTrip}>
+            <div class="xp-card state-card">
+                <span class="xp-icon-bubble state-bubble" aria-hidden="true">✈️</span>
+                <h2 class="state-title">No trip right now</h2>
+                <p class="xp-muted state-text">
+                    Create a Trip with its dates. While it is on, Quick Expense tags new expenses with it, and its full
+                    cost shows up here.
+                </p>
+                <button class="primary-btn" onclick={handleOpenTrips}>Open trips</button>
+            </div>
+        </template>
+
+        <template lwc:elseif={showTrip}>
+            <template lwc:if={inlineError}>
+                <div class="inline-error" role="alert">Couldn't refresh: {inlineError}</div>
+            </template>
+
+            <!-- Hero -->
+            <section class="xp-card xp-hero tp-hero" aria-label="Trip cost">
+                <div class="hero-top">
+                    <div class="hero-title">
+                        <div class="hero-eyebrow">
+                            <span class={stateChipClass}>{stateLabel}</span>
+                            <span class="hero-range">{dateRange}</span>
+                        </div>
+                        <h2 class="hero-name">✈ {trip.name}</h2>
+                        <template lwc:if={trip.note}>
+                            <p class="hero-note">{trip.note}</p>
+                        </template>
+                    </div>
+                    <template lwc:if={showOpenLink}>
+                        <button class="hero-link" onclick={handleOpenTrip}>Open trip</button>
+                    </template>
+                </div>
+
+                <div class="hero-total">
+                    <span class="hero-label">Total cost</span>
+                    <span class="xp-amount xp-amount-xl hero-amount">
+                        <c-expense-cockpit-amount value={totalCost} currency-code={iso}></c-expense-cockpit-amount>
+                    </span>
+                    <template lwc:if={convertedNote}>
+                        <span class="hero-sub">{convertedNote}</span>
+                    </template>
+                </div>
+
+                <div class="stats">
+                    <div class="stat">
+                        <span class="stat-label">Days</span>
+                        <span class="stat-value">{daysText}</span>
+                    </div>
+                    <div class="stat">
+                        <span class="stat-label">{perDayLabel}</span>
+                        <span class="stat-value">
+                            <c-expense-cockpit-amount value={perDay} currency-code={iso}></c-expense-cockpit-amount>
+                        </span>
+                    </div>
+                    <div class="stat">
+                        <span class="stat-label">Expenses</span>
+                        <span class="stat-value">{expenseCount}</span>
+                    </div>
+                </div>
+
+                <template lwc:if={showProgress}>
+                    <div class="trip-progress">
+                        <div class="trip-track">
+                            <div class="trip-fill" style={progressStyle}></div>
+                        </div>
+                        <span class="trip-progress-text">{progressText}</span>
+                    </div>
+                </template>
+
+                <template lwc:if={hasSold}>
+                    <div class="hero-chips">
+                        <template for:each={soldChips} for:item="chip">
+                            <span key={chip.key} class="hero-chip" title={chip.title}>{chip.text}</span>
+                        </template>
+                    </div>
+                </template>
+            </section>
+
+            <div class="tp-grid">
+                <!-- Categories -->
+                <section class="xp-card tp-categories" aria-label="Trip cost by category">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Categories</div>
+                            <div class="card-sub">{categoriesSub}</div>
+                        </div>
+                    </div>
+                    <template lwc:if={hasCategories}>
+                        <ul class="cat-list">
+                            <template for:each={categories} for:item="c">
+                                <li key={c.key} class="cat-row">
+                                    <span class="xp-icon-bubble" style={c.bubbleStyle} aria-hidden="true">{c.icon}</span>
+                                    <div class="cat-main">
+                                        <div class="cat-top">
+                                            <span class="cat-label">{c.label}</span>
+                                            <span class="cat-amount">{c.amountText}<span class="iso">{iso}</span></span>
+                                        </div>
+                                        <div class="bar-track">
+                                            <div class="bar-fill" style={c.barStyle}></div>
+                                        </div>
+                                        <div class="cat-bottom">
+                                            <span class="xp-muted">{c.shareText} · {c.countText}</span>
+                                        </div>
+                                    </div>
+                                </li>
+                            </template>
+                        </ul>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block">
+                            <span class="empty-emoji" aria-hidden="true">🧳</span>
+                            <span>Nothing tagged with this trip yet. Expenses added with Quick Expense while the trip is on are tagged automatically.</span>
+                        </div>
+                    </template>
+                </section>
+
+                <!-- Savings used -->
+                <section class="xp-card tp-savings" aria-label="Money from savings">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">From savings</div>
+                            <div class="card-sub">Currency sold for this trip</div>
+                        </div>
+                        <span class="xp-icon-bubble sv-bubble" aria-hidden="true">💶</span>
+                    </div>
+                    <template lwc:if={hasSavings}>
+                        <template lwc:if={hasSold}>
+                            <ul class="fx-list">
+                                <template for:each={soldRows} for:item="f">
+                                    <li key={f.key} class="fx-row">
+                                        <span class="fx-amount">{f.amountText}<span class="iso">{f.code}</span></span>
+                                        <span class="fx-value">{f.valueText}</span>
+                                    </li>
+                                </template>
+                            </ul>
+                            <p class="sv-foot">{soldFoot}</p>
+                        </template>
+                        <template lwc:if={hasBought}>
+                            <div class="bought-line">{boughtText}</div>
+                        </template>
+                        <ul class="sv-list">
+                            <template for:each={savingRows} for:item="r">
+                                <li key={r.id}>
+                                    <button class="sv-row" data-id={r.id} onclick={handleOpenSaving} aria-label={r.ariaLabel}>
+                                        <span class={r.badgeClass}>{r.typeLabel}</span>
+                                        <span class="sv-text">
+                                            <span class="sv-foreign">{r.foreignText}</span>
+                                            <span class="sv-detail">{r.detail}</span>
+                                        </span>
+                                        <span class="sv-paid">{r.amountText}</span>
+                                    </button>
+                                </li>
+                            </template>
+                        </ul>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block empty-compact">
+                            <span class="empty-emoji" aria-hidden="true">🐷</span>
+                            <span>No savings used. Selling saved euros for the trip? Record a Sell in Quick Expense → Saving while the trip is on.</span>
+                        </div>
+                    </template>
+                </section>
+
+                <!-- Expenses -->
+                <section class="xp-card tp-feed" aria-label="Trip expenses">
+                    <div class="card-head">
+                        <div>
+                            <div class="xp-card-title">Expenses</div>
+                            <div class="card-sub">{feedCaption}</div>
+                        </div>
+                    </div>
+                    <template lwc:if={hasExpenses}>
+                        <div class="feed">
+                            <template for:each={feedGroups} for:item="g">
+                                <div key={g.key} class="feed-group">
+                                    <div class="feed-day">
+                                        <span class="feed-day-label">{g.label}</span>
+                                        <span class="feed-day-total">{g.totalText}</span>
+                                    </div>
+                                    <ul class="feed-list">
+                                        <template for:each={g.rows} for:item="r">
+                                            <li key={r.id}>
+                                                <button class="feed-row" data-id={r.id} onclick={handleOpenExpense} aria-label={r.ariaLabel}>
+                                                    <span class="xp-icon-bubble" style={r.bubbleStyle} aria-hidden="true">{r.icon}</span>
+                                                    <span class="feed-text">
+                                                        <span class="feed-title">{r.title}</span>
+                                                        <span class="feed-sub">{r.subtitle}</span>
+                                                    </span>
+                                                    <span class="feed-amount">
+                                                        <span class="feed-amount-main">{r.amountText}<span class="iso">{r.amountIso}</span></span>
+                                                        <template lwc:if={r.converted}>
+                                                            <span class="feed-converted">{r.converted}</span>
+                                                        </template>
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:else>
+                        <div class="empty-block">
+                            <span class="empty-emoji" aria-hidden="true">🧾</span>
+                            <span>No expenses on this trip yet. Tag an expense with the Trip field, or add it with Quick Expense while the trip is on.</span>
+                        </div>
+                    </template>
+                </section>
+            </div>
+        </template>
+    </div>
+</template>

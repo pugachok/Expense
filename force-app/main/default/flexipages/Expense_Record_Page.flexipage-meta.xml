@@ -81,6 +81,16 @@
                     <name>uiBehavior</name>
                     <value>none</value>
                 </fieldInstanceProperties>
+                <fieldItem>Record.Trip__c</fieldItem>
+                <identifier>RecordTrip_cField</identifier>
+            </fieldInstance>
+        </itemInstances>
+        <itemInstances>
+            <fieldInstance>
+                <fieldInstanceProperties>
+                    <name>uiBehavior</name>
+                    <value>none</value>
+                </fieldInstanceProperties>
                 <fieldItem>Record.Amount__c</fieldItem>
                 <identifier>RecordAmount_cField</identifier>
             </fieldInstance>

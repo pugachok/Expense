@@ -16,6 +16,10 @@
                 <field>Category__c</field>
             </layoutItems>
             <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Trip__c</field>
+            </layoutItems>
+            <layoutItems>
                 <behavior>Required</behavior>
                 <field>Amount__c</field>
             </layoutItems>

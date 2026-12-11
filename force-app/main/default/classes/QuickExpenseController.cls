@@ -14,6 +14,9 @@
  * amount is in the foreign currency (EUR/USD); the HUF side is optional. SavingTriggerHandler links the period by Date__c
  * and estimates a missing HUF side from the current rates. getFormData.savings carries the current rates, the savings
  * goal (Savings_Goal__mdt 'Default') and what the current period has saved so far.
+ *
+ * Trips: getFormData.activeTrip is the trip on today (TripController.findActiveTrip). The form offers it as a chip that is
+ * on by default; createExpense / createSaving then tag the record with Trip__c (tripId, optional).
  */
 public with sharing class QuickExpenseController {
 	public class Option {
@@ -35,6 +38,8 @@ public with sharing class QuickExpenseController {
 		@AuraEnabled public PeriodComparison comparison;
 		@AuraEnabled public NewPeriodDefaults newPeriodDefaults;
 		@AuraEnabled public SavingsInfo savings;
+		/** The trip on today (id, name, dates), or null. */
+		@AuraEnabled public TripController.ActiveTrip activeTrip;
 	}
 
 	public class PeriodSummary {
@@ -221,6 +226,7 @@ public with sharing class QuickExpenseController {
 		}
 		data.newPeriodDefaults = newPeriodDefaults(today, data.defaultCurrency);
 		data.savings = savingsInfo(data.currentPeriod, data.defaultCurrency, rateByIso);
+		data.activeTrip = TripController.findActiveTrip(today, false);
 		return data;
 	}
 
@@ -335,10 +341,10 @@ public with sharing class QuickExpenseController {
 	 * Records a currency purchase (Buy) or sale (Sell). foreignAmount (required) is the main amount, in foreignCurrency;
 	 * amount (optional) is the user currency side: paid for a Buy, received for a Sell. The saving is inserted without
 	 * Period__c: SavingTriggerHandler links it by savingDate and, without an amount, estimates the user currency side
-	 * from the current rates (HUF_Amount_Estimated__c).
+	 * from the current rates (HUF_Amount_Estimated__c). tripId (optional) tags the saving with a trip: a Sell for a holiday.
 	 */
 	@AuraEnabled
-	public static SavingResult createSaving(String type, Decimal amount, String foreignCurrency, Decimal foreignAmount, Date savingDate, String note) {
+	public static SavingResult createSaving(String type, Decimal amount, String foreignCurrency, Decimal foreignAmount, Date savingDate, String note, Id tripId) {
 		if (type != SAVING_BUY && type != SAVING_SELL) {
 			throw newAuraException('Choose Buy or Sell.');
 		}
@@ -367,7 +373,8 @@ public with sharing class QuickExpenseController {
 			Foreign_Currency__c = foreignCurrency,
 			Foreign_Amount__c = foreignAmount,
 			Date__c = savingDate,
-			Note__c = trimmedNote
+			Note__c = trimmedNote,
+			Trip__c = tripId
 		);
 		saving.put('CurrencyIsoCode', userCurrency);
 
@@ -569,8 +576,11 @@ public with sharing class QuickExpenseController {
 		}
 	}
 
+	/**
+	 * tripId (optional) tags the expense with a trip (holiday spending).
+	 */
 	@AuraEnabled
-	public static SaveResult createExpense(Decimal amount, String category, Date paymentDate, String currencyIsoCode, String description) {
+	public static SaveResult createExpense(Decimal amount, String category, Date paymentDate, String currencyIsoCode, String description, Id tripId) {
 		if (amount == null || amount <= 0) {
 			throw newAuraException('Enter an amount greater than zero.');
 		}
@@ -585,7 +595,8 @@ public with sharing class QuickExpenseController {
 			Amount__c = amount,
 			Category__c = category,
 			Date_of_Payment__c = paymentDate,
-			Another_name__c = String.isBlank(description) ? null : description.trim()
+			Another_name__c = String.isBlank(description) ? null : description.trim(),
+			Trip__c = tripId
 		);
 		if (String.isNotBlank(currencyIsoCode)) {
 			expense.put('CurrencyIsoCode', currencyIsoCode);

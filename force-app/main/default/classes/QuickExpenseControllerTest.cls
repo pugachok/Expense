@@ -35,7 +35,7 @@ private class QuickExpenseControllerTest {
 		Accounting_for_Expenses_and_Income__c period = insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
 
 		QuickExpenseController.SaveResult result = QuickExpenseController.createExpense(
-			250, 'Groceries', Date.newInstance(2026, 12, 5), UserInfo.getDefaultCurrency(), '  Market  '
+			250, 'Groceries', Date.newInstance(2026, 12, 5), UserInfo.getDefaultCurrency(), '  Market  ', null
 		);
 
 		Expense__c saved = [SELECT Accounting_for_Expenses__c, Amount__c, Another_name__c FROM Expense__c WHERE Id = :result.expenseId];
@@ -51,7 +51,7 @@ private class QuickExpenseControllerTest {
 		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
 
 		try {
-			QuickExpenseController.createExpense(10, 'Groceries', Date.newInstance(2020, 1, 1), null, null);
+			QuickExpenseController.createExpense(10, 'Groceries', Date.newInstance(2020, 1, 1), null, null, null);
 			Assert.fail('Expected an error');
 		} catch (AuraHandledException e) {
 			Assert.areEqual(AccountingPeriodService.noPeriodMessage(Date.newInstance(2020, 1, 1)), e.getMessage(), 'Trigger message is passed through');
@@ -64,11 +64,11 @@ private class QuickExpenseControllerTest {
 		for (Integer i = 0; i < 3; i++) {
 			try {
 				if (i == 0) {
-					QuickExpenseController.createExpense(0, 'Groceries', Date.today(), null, null);
+					QuickExpenseController.createExpense(0, 'Groceries', Date.today(), null, null, null);
 				} else if (i == 1) {
-					QuickExpenseController.createExpense(10, '', Date.today(), null, null);
+					QuickExpenseController.createExpense(10, '', Date.today(), null, null, null);
 				} else {
-					QuickExpenseController.createExpense(10, 'Groceries', null, null, null);
+					QuickExpenseController.createExpense(10, 'Groceries', null, null, null, null);
 				}
 			} catch (AuraHandledException e) {
 				messages.add(e.getMessage());
@@ -424,7 +424,7 @@ private class QuickExpenseControllerTest {
 		insertExpense(50000, Date.newInstance(2026, 12, 1));
 
 		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
-			'Buy', 380000, 'EUR', 1000, Date.newInstance(2026, 12, 5), '  Wise  '
+			'Buy', 380000, 'EUR', 1000, Date.newInstance(2026, 12, 5), '  Wise  ', null
 		);
 
 		Saving__c saved = [
@@ -459,7 +459,7 @@ private class QuickExpenseControllerTest {
 		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
 
 		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
-			'Buy', null, 'EUR', 1000, Date.newInstance(2026, 12, 5), null
+			'Buy', null, 'EUR', 1000, Date.newInstance(2026, 12, 5), null, null
 		);
 
 		Saving__c saved = [SELECT Amount__c, Foreign_Amount__c, HUF_Amount_Estimated__c FROM Saving__c WHERE Id = :result.savingId];
@@ -481,7 +481,7 @@ private class QuickExpenseControllerTest {
 		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
 
 		QuickExpenseController.SavingResult result = QuickExpenseController.createSaving(
-			'Sell', null, 'USD', 250, Date.newInstance(2026, 12, 5), '   '
+			'Sell', null, 'USD', 250, Date.newInstance(2026, 12, 5), '   ', null
 		);
 
 		Saving__c saved = [SELECT Amount__c, Foreign_Amount__c, HUF_Amount_Estimated__c, Note__c FROM Saving__c WHERE Id = :result.savingId];
@@ -503,7 +503,7 @@ private class QuickExpenseControllerTest {
 		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 1000);
 
 		try {
-			QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, Date.newInstance(2020, 1, 1), null);
+			QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, Date.newInstance(2020, 1, 1), null, null);
 			Assert.fail('Expected an error');
 		} catch (AuraHandledException e) {
 			Assert.areEqual(AccountingPeriodService.noPeriodMessage(Date.newInstance(2020, 1, 1)), e.getMessage(), 'Trigger message is passed through');
@@ -519,16 +519,16 @@ private class QuickExpenseControllerTest {
 		for (Integer i = 0; i < 10; i++) {
 			try {
 				switch on i {
-					when 0 { QuickExpenseController.createSaving('Hold', null, 'EUR', 1000, day, null); }
-					when 1 { QuickExpenseController.createSaving(null, null, 'EUR', 1000, day, null); }
-					when 2 { QuickExpenseController.createSaving('Buy', null, 'GBP', 1000, day, null); }
-					when 3 { QuickExpenseController.createSaving('Buy', 380000, 'EUR', null, day, null); }
-					when 4 { QuickExpenseController.createSaving('Buy', null, 'EUR', 0, day, null); }
-					when 5 { QuickExpenseController.createSaving('Sell', null, 'USD', -5, day, null); }
-					when 6 { QuickExpenseController.createSaving('Buy', 0, 'EUR', 1000, day, null); }
-					when 7 { QuickExpenseController.createSaving('Buy', -1, 'EUR', 1000, day, null); }
-					when 8 { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, null, null); }
-					when else { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, day, 'x'.repeat(81)); }
+					when 0 { QuickExpenseController.createSaving('Hold', null, 'EUR', 1000, day, null, null); }
+					when 1 { QuickExpenseController.createSaving(null, null, 'EUR', 1000, day, null, null); }
+					when 2 { QuickExpenseController.createSaving('Buy', null, 'GBP', 1000, day, null, null); }
+					when 3 { QuickExpenseController.createSaving('Buy', 380000, 'EUR', null, day, null, null); }
+					when 4 { QuickExpenseController.createSaving('Buy', null, 'EUR', 0, day, null, null); }
+					when 5 { QuickExpenseController.createSaving('Sell', null, 'USD', -5, day, null, null); }
+					when 6 { QuickExpenseController.createSaving('Buy', 0, 'EUR', 1000, day, null, null); }
+					when 7 { QuickExpenseController.createSaving('Buy', -1, 'EUR', 1000, day, null, null); }
+					when 8 { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, null, null, null); }
+					when else { QuickExpenseController.createSaving('Buy', null, 'EUR', 1000, day, 'x'.repeat(81), null); }
 				}
 			} catch (AuraHandledException e) {
 				messages.add(e.getMessage());
@@ -649,5 +649,50 @@ private class QuickExpenseControllerTest {
 		Assert.areEqual(0, data.savings.netSavedInGoalCurrency, 'Nothing saved yet');
 		Assert.areEqual(0, data.savings.goalPercent, 'No progress');
 		Assert.areEqual(900000, data.currentPeriod.freeBalance.intValue(), 'Free = income');
+	}
+
+	// ---- Trips ----
+
+	@IsTest
+	static void formDataReturnsActiveTrip() {
+		QuickExpenseController.todayOverride = TODAY;
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+		Trip__c trip = new Trip__c(Name = 'Vienna', Start_Date__c = TODAY.addDays(-1), End_Date__c = TODAY.addDays(2));
+		insert new List<Trip__c>{ trip, new Trip__c(Name = 'Old', Start_Date__c = TODAY.addDays(-30), End_Date__c = TODAY.addDays(-20)) };
+
+		QuickExpenseController.FormData data = QuickExpenseController.getFormData();
+
+		Assert.isNotNull(data.activeTrip, 'Trip on today');
+		Assert.areEqual(trip.Id, data.activeTrip.id, 'Active trip id');
+		Assert.areEqual('Vienna', data.activeTrip.name, 'Active trip name');
+	}
+
+	@IsTest
+	static void formDataWithoutActiveTrip() {
+		QuickExpenseController.todayOverride = TODAY;
+		insert new Trip__c(Name = 'Old', Start_Date__c = TODAY.addDays(-30), End_Date__c = TODAY.addDays(-20));
+		Assert.isNull(QuickExpenseController.getFormData().activeTrip, 'No trip on today');
+	}
+
+	@IsTest
+	static void createExpenseAndSavingTagTrip() {
+		insertPeriod('December 2026', Date.newInstance(2026, 11, 27), 900000);
+		Trip__c trip = new Trip__c(Name = 'Vienna', Start_Date__c = Date.newInstance(2026, 12, 4), End_Date__c = Date.newInstance(2026, 12, 6));
+		insert trip;
+
+		QuickExpenseController.SaveResult tagged = QuickExpenseController.createExpense(
+			40, 'Eating out', Date.newInstance(2026, 12, 5), 'EUR', 'Schnitzel', trip.Id
+		);
+		QuickExpenseController.SaveResult untagged = QuickExpenseController.createExpense(
+			5000, 'Groceries', Date.newInstance(2026, 12, 5), UserInfo.getDefaultCurrency(), null, null
+		);
+		QuickExpenseController.SavingResult sold = QuickExpenseController.createSaving(
+			'Sell', null, 'EUR', 200, Date.newInstance(2026, 12, 3), 'For Vienna', trip.Id
+		);
+
+		Assert.areEqual(trip.Id, [SELECT Trip__c FROM Expense__c WHERE Id = :tagged.expenseId].Trip__c, 'Expense tagged');
+		Assert.isNull([SELECT Trip__c FROM Expense__c WHERE Id = :untagged.expenseId].Trip__c, 'No trip when not chosen');
+		Assert.areEqual(trip.Id, [SELECT Trip__c FROM Saving__c WHERE Id = :sold.savingId].Trip__c, 'Saving tagged');
+		Assert.isNotNull(tagged.period, 'Still linked to its period');
 	}
 }

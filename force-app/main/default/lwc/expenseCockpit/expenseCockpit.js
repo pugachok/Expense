@@ -20,6 +20,7 @@ import {
 
 const PERIOD_OBJECT = 'Accounting_for_Expenses_and_Income__c';
 const SAVING_OBJECT = 'Saving__c';
+const TRIP_OBJECT = 'Trip__c';
 /** ExpenseEvents__c message types that change what the cockpit shows. */
 const REFRESH_TYPES = new Set(['expenseCreated', 'periodCreated', 'savingCreated']);
 const MINUS = '\u2212';
@@ -661,7 +662,8 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
         const max = Math.max(Number(g.maxAmount) || 0, min);
         const progress = Number(g.progress) || 0;
         const code = g.currencyCode;
-        const scale = Math.max(max * 1.2, progress, 1);
+        // Bar is full at the top of the goal band; above it stays full ("Above the goal").
+        const scale = Math.max(max, 1);
         const pct = (v) => Math.max(0, Math.min(100, (v / scale) * 100));
         let statusText;
         let statusClass;
@@ -927,6 +929,36 @@ export default class ExpenseCockpit extends NavigationMixin(LightningElement) {
         this[NavigationMixin.Navigate]({
             type: 'standard__recordPage',
             attributes: { recordId, objectApiName: 'Expense__c', actionName: 'view' }
+        });
+    }
+
+    // ---------- active trip ----------
+
+    /** The trip on today: "✈ Vienna · day 2 of 4 · spent 12 000 HUF"; null without one. */
+    get activeTrip() {
+        const t = this.data && this.data.activeTrip;
+        if (!t) {
+            return null;
+        }
+        const spentText = formatMoney(Number(t.spentSoFar) || 0, t.currencyIsoCode);
+        const dayText = `Day ${t.dayOfTrip} of ${t.days}`;
+        return {
+            id: t.id,
+            name: t.name,
+            dayText,
+            spentText,
+            ariaLabel: `Trip ${t.name}, ${dayText.toLowerCase()}, spent ${spentText}. Open trip`
+        };
+    }
+
+    handleOpenTrip() {
+        const trip = this.data && this.data.activeTrip;
+        if (!trip) {
+            return;
+        }
+        this[NavigationMixin.Navigate]({
+            type: 'standard__recordPage',
+            attributes: { recordId: trip.id, objectApiName: TRIP_OBJECT, actionName: 'view' }
         });
     }
 

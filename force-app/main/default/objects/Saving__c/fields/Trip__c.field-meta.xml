@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Trip__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>The trip this saving was sold (or bought) for. A tagged Sell is money taken from savings for the trip. Optional.</description>
+    <label>Trip</label>
+    <referenceTo>Trip__c</referenceTo>
+    <relationshipLabel>Savings</relationshipLabel>
+    <relationshipName>Trip_Savings</relationshipName>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Lookup</type>
+</CustomField>

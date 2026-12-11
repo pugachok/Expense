@@ -572,4 +572,27 @@ private class ExpenseCockpitControllerTest {
 		Assert.isTrue(c.days.isEmpty(), 'No days');
 		Assert.isTrue(c.recentExpenses.isEmpty(), 'No expenses');
 	}
+
+	@IsTest
+	static void activeTripCard() {
+		Trip__c trip = new Trip__c(Name = 'Vienna', Start_Date__c = Date.newInstance(2026, 12, 8), End_Date__c = Date.newInstance(2026, 12, 11));
+		insert trip;
+		Expense__c tagged = [SELECT Id FROM Expense__c WHERE Another_name__c = 'Tesco' AND Date_of_Payment__c = :TODAY];
+		tagged.Trip__c = trip.Id;
+		update tagged;
+
+		ExpenseCockpitController.Cockpit c = cockpit(null);
+
+		Assert.isNotNull(c.activeTrip, 'Trip on today');
+		Assert.areEqual(trip.Id, c.activeTrip.id, 'Trip id');
+		Assert.areEqual('Vienna', c.activeTrip.name, 'Trip name');
+		Assert.areEqual(2, c.activeTrip.dayOfTrip, 'Day 2');
+		Assert.areEqual(4, c.activeTrip.days, 'Of 4');
+		Assert.areEqual(12000, c.activeTrip.spentSoFar.intValue(), 'Tagged expenses so far');
+	}
+
+	@IsTest
+	static void noActiveTrip() {
+		Assert.isNull(cockpit(null).activeTrip, 'No trip, no card');
+	}
 }

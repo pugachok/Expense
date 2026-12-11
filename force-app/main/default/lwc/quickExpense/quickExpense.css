@@ -760,6 +760,44 @@ select:focus-visible {
     gap: 0.4rem;
 }
 
+.trip-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+    margin-top: 0.6rem;
+}
+
+.trip-chip {
+    padding: 0.4rem 0.8rem;
+    color: var(--xp-text);
+    font: inherit;
+    font-size: 0.8125rem;
+    max-width: 100%;
+}
+
+.trip-chip.xp-chip-selected {
+    background: #e0f2fe;
+    border-color: #0369a1;
+    color: #0369a1;
+}
+
+.trip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 14rem;
+}
+
+.trip-check {
+    font-weight: 700;
+}
+
+.trip-hint {
+    font-size: 0.75rem;
+    color: var(--xp-text-muted);
+}
+
 .date-chip {
     padding: 0.4rem 0.8rem;
     color: var(--xp-text);

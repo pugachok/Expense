@@ -88,6 +88,11 @@ npm run prettier:verify
 - The goal lives in `Savings_Goal__mdt` record `Default` (500–1000 EUR).
 - `Foreign_Amount_Estimated__c` is legacy and always false.
 
+**Trips.** `Trip__c` (Name, `Start_Date__c`, `End_Date__c`, `Note__c`, formula `Is_Active__c`) tags holiday spending through optional lookups `Expense__c.Trip__c` (`Trip_Expenses__r`) and `Saving__c.Trip__c` (`Trip_Savings__r`); deleting a trip only clears the tags.
+- Trip cost = tagged expenses, each converted to HUF with `CurrencyType` rates. Currency sold for the trip is a tagged `Saving__c` Sell ("From savings"), so nothing is counted twice.
+- `TripController.getTrip(tripId)` feeds `lwc/tripSummary` on `Trip_Record_Page` (the default Trip view on desktop and phone). `getActiveTrip()` returns the trip containing today (latest start wins).
+- While a trip is active, Quick Expense shows a "✈ trip" chip (on by default) that sets `Trip__c` via the `tripId` parameter of `createExpense` / `createSaving`, and the cockpit shows a trip card.
+
 **Currency.** The org has multi-currency enabled. Use only the standard `CurrencyIsoCode`. Roll-ups convert child amounts into the period's currency at the current static rates; dated exchange rates (effective dates) are off. Rates (`CurrencyType`) are updated by hand; the last update was 2026-12-10 (EUR 371.06, USD 340.14, GBP 441.11 HUF). The old custom `Currency__c` picklists were removed.
 
 **Trigger framework.**
@@ -112,6 +117,10 @@ Master-detail fields are mandatory on standard Lightning record forms, so auto-l
   - Data comes from `ExpenseCockpitController.getCockpit(periodId)`, with null meaning the current period.
   - Child components: `expenseCockpitRing`, `expenseCockpitChart`, `expenseCockpitAmount` and `expenseCockpitFormat` (formatting helpers).
 - `lwc/quickExpense` is the banking-app style form: amount hero, category tiles and "Frequent" chips from `QuickExpenseController.getQuickPicks()`.
+- `lwc/expenseTrends` is the "Trends" tab (`Expenses_Trends` app page), backed by `ExpenseTrendsController.getTrends(periodCount)` (6/12/24 periods, 3 SOQL).
+  - It shows KPIs (average per period, most expensive period, year over year), stacked bars per period (top 6 categories + Other) and a category table with trend and sparkline. Tapping a category charts it alone.
+  - Averages, trends and year over year use complete periods only; the running period is shown but flagged `isCurrent`. Year over year needs 24 complete periods.
+  - Periods whose end is before their start (the Jul/Aug 2024 duplicate) are skipped. Amounts in other currencies are converted with `CurrencyType` rates.
 - Shared look: the CSS-only module `lwc/expenseTheme`. Import it with `@import 'c/expenseTheme';` and use its `--xp-*` tokens and `.xp-*` classes.
 - Category colour and emoji: `Expense_Category_Style__mdt` → `CategoryStyleService.getStyles()`. Picklist labels stay plain, and a category without a style record gets a grey fallback.
 - After saving, the form publishes on the `ExpenseEvents__c` message channel (`expenseCreated` / `periodCreated`), and the cockpit refreshes on it.
